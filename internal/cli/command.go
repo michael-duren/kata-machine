@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,8 +54,8 @@ func Run(ctx context.Context, args []string, env Env) error {
 	root.SetOut(env.Out)
 	root.SetErr(env.Out)
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(listCmd(env), lookupCmd(env), focusCmd(env), warmupCmd(env), drillCmd(env), startCmd(env), testCmd(env),
-		solutionCmd(env))
+	root.AddCommand(listCmd(env), lookupCmd(env), focusCmd(env), warmupCmd(env), drillCmd(env), startCmd(env), statusCmd(env),
+		testCmd(env), solutionCmd(env))
 	return root.ExecuteContext(ctx)
 }
 
@@ -245,6 +246,69 @@ func start(env Env, w *practice.Workspace) error {
 	}
 	fmt.Fprintf(&b, "Run `%s test` as you finish each one.\n", program)
 	return write(env, b.String())
+}
+
+type statusJSON struct {
+	Started        *time.Time       `json:"started"`
+	ElapsedSeconds int              `json:"elapsedSeconds"`
+	Done           bool             `json:"done"`
+	Templates      []templateStatus `json:"templates"`
+}
+
+type templateStatus struct {
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	Passed       bool       `json:"passed"`
+	PassedAt     *time.Time `json:"passedAt,omitempty"`
+	SplitSeconds int        `json:"splitSeconds,omitempty"`
+	BestSeconds  int        `json:"bestSeconds,omitempty"`
+	NewBest      bool       `json:"newBest,omitempty"`
+}
+
+func statusCmd(env Env) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show the drill: which templates passed, their splits, and the clock",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
+			}
+			rep, err := w.Status(env.Now())
+			if err != nil {
+				return err
+			}
+			if !asJSON {
+				return write(env, rep.Summary())
+			}
+			b, err := json.MarshalIndent(toJSON(rep), "", "  ")
+			if err != nil {
+				return err
+			}
+			return write(env, string(b)+"\n")
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	return cmd
+}
+
+func toJSON(rep practice.Report) statusJSON {
+	out := statusJSON{ElapsedSeconds: int(rep.Elapsed.Seconds()), Done: rep.Done, Templates: []templateStatus{}}
+	if !rep.Started.IsZero() {
+		out.Started = &rep.Started
+	}
+	for _, r := range rep.Results {
+		k, _ := katas.Find(r.ID)
+		ts := templateStatus{ID: r.ID, Title: k.Title, Passed: r.Passed, SplitSeconds: int(r.Split.Seconds()),
+			BestSeconds: int(r.Best.Seconds()), NewBest: r.NewBest}
+		if r.Passed {
+			ts.PassedAt = &r.Solved
+		}
+		out.Templates = append(out.Templates, ts)
+	}
+	return out
 }
 
 func testCmd(env Env) *cobra.Command {

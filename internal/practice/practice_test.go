@@ -291,6 +291,48 @@ func TestCheckSplitsAndBests(t *testing.T) {
 	}
 }
 
+func TestStatus(t *testing.T) {
+	w := open(t)
+	if _, err := w.Status(t0); !errors.Is(err, ErrNoDrill) {
+		t.Fatalf("status without drill = %v", err)
+	}
+	if err := w.Drill(pick(t, "union-find", "trie", "bits"), true, t0); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := w.Status(t0)
+	if err != nil || !rep.Started.IsZero() || rep.Elapsed != 0 || !rep.Results[0].Pending {
+		t.Fatalf("status before start = %+v, %v", rep, err)
+	}
+	if got := rep.Summary(); !strings.Contains(got, "· union-find") || !strings.Contains(got, "clock not started") {
+		t.Fatalf("summary before start = %s", got)
+	}
+	if _, err := w.Start(t0); err != nil {
+		t.Fatal(err)
+	}
+	g := &fakeGo{pass: map[string]bool{"unionfind": true}}
+	if _, err := w.Check(t.Context(), g.run, io.Discard, nil, false, func() time.Time { return t0.Add(3 * time.Minute) }); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = w.Status(t0.Add(5 * time.Minute))
+	if err != nil || rep.Elapsed != 5*time.Minute || rep.Done {
+		t.Fatalf("mid status = %+v, %v", rep, err)
+	}
+	if r := rep.Results[0]; !r.Passed || r.Split != 3*time.Minute || !r.NewBest || !r.Solved.Equal(t0.Add(3*time.Minute)) {
+		t.Fatalf("passed result = %+v", r)
+	}
+	if !rep.Results[1].Pending || !strings.Contains(rep.Summary(), "· trie") {
+		t.Fatalf("pending result = %+v", rep.Results[1])
+	}
+	g.pass["trie"], g.pass["bits"] = true, true
+	if _, err := w.Check(t.Context(), g.run, io.Discard, nil, false, func() time.Time { return t0.Add(9 * time.Minute) }); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = w.Status(t0.Add(time.Hour))
+	if err != nil || !rep.Done || rep.Elapsed != 9*time.Minute || rep.Results[1].Split != 3*time.Minute || rep.Results[2].Split != 3*time.Minute {
+		t.Fatalf("done status = %+v, %v", rep, err)
+	}
+}
+
 func TestCheckFailuresAndErrors(t *testing.T) {
 	w := open(t)
 	if err := w.Drill(pick(t, "trie"), true, t0); err != nil {

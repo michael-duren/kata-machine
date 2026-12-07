@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -141,6 +142,8 @@ func TestWarmupAndTest(t *testing.T) {
 	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNotStarted) {
 		t.Fatalf("test before start = %v", err)
 	}
+	contains(t, h.must(t, "status"), "· monotonic-stack", "clock not started")
+	contains(t, h.must(t, "status", "--json"), `"started": null`, `"passed": false`)
 	h.now = h.now.Add(time.Hour)
 	contains(t, h.must(t, "start"), "Clock started", filepath.Join(h.root, "nextgreater", "nextgreater.go"), "kata-machine test")
 	h.now = h.now.Add(10 * time.Second)
@@ -166,6 +169,15 @@ func TestWarmupAndTest(t *testing.T) {
 	h.now = h.now.Add(6 * time.Minute)
 	contains(t, h.must(t, "test", "-v"), "ok  \tpractice/", "(passed earlier)", "2m0s  new best", "all templates passed, 10m0s total")
 	contains(t, h.must(t, "list", "-s", "graphs"), "(best 4m0s)")
+	contains(t, h.must(t, "status"), "✓ "+graphs[0].ID, "all templates passed, 10m0s total")
+	var st statusJSON
+	if err := json.Unmarshal([]byte(h.must(t, "status", "--json")), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Done || st.ElapsedSeconds != 600 || st.Started == nil || len(st.Templates) != 4 || st.Templates[0].SplitSeconds != 240 ||
+		st.Templates[0].BestSeconds != 240 || !st.Templates[0].NewBest || st.Templates[0].PassedAt == nil || st.Templates[0].Title == "" {
+		t.Fatalf("status json = %+v", st)
+	}
 
 	out = h.must(t, "warmup", "-n", "2")
 	contains(t, out, "Drill: 2 templates", graphs[3].ID, graphs[4].ID)
@@ -185,6 +197,9 @@ func TestDrill(t *testing.T) {
 	h := newHarness(t)
 	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNoDrill) {
 		t.Fatalf("test before drill = %v", err)
+	}
+	if err := h.run(t, "status"); !errors.Is(err, practice.ErrNoDrill) {
+		t.Fatalf("status before drill = %v", err)
 	}
 	if err := h.run(t, "start"); !errors.Is(err, practice.ErrNoDrill) {
 		t.Fatalf("start before drill = %v", err)
@@ -237,7 +252,7 @@ func TestHelpAndErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.root, "state.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"list"}, {"focus"}, {"warmup"}, {"drill"}, {"start"}, {"test"}, {"lookup", "koko"}} {
+	for _, args := range [][]string{{"list"}, {"focus"}, {"warmup"}, {"drill"}, {"start"}, {"status"}, {"test"}, {"lookup", "koko"}} {
 		if err := h.run(t, args...); err == nil {
 			t.Errorf("%v accepted corrupt state", args)
 		}

@@ -73,19 +73,22 @@ type Record struct {
 	Best    time.Duration `json:"best,omitempty"`
 }
 
-// Result is one template's outcome in a test run.
+// Result is one template's outcome. Pending means not passed yet in a status view; Solved is its first pass.
 type Result struct {
 	ID      string
 	Passed  bool
+	Pending bool
+	Solved  time.Time
 	Split   time.Duration
 	Best    time.Duration
 	NewBest bool
 	Earlier bool
 }
 
-// Report is the outcome of one test run over the drill.
+// Report is the outcome of one test run over the drill, or the drill's status; Started is zero before Start.
 type Report struct {
 	Results []Result
+	Started time.Time
 	Elapsed time.Duration
 	Done    bool
 }
@@ -359,7 +362,7 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 	if len(newly) > 0 {
 		split = now.Sub(prev) / time.Duration(len(newly))
 	}
-	rep := Report{Elapsed: now.Sub(d.Started)}
+	rep := Report{Started: d.Started, Elapsed: now.Sub(d.Started)}
 	for _, id := range d.Templates {
 		ran, ok := passed[id]
 		if !ok {
@@ -369,6 +372,7 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 		r := w.record(id)
 		if slices.Contains(newly, id) {
 			d.Solved[id] = now
+			res.Solved = now
 			r.Solves++
 			res.Split = split
 			if split > 0 && (r.Best == 0 || split < r.Best) {
@@ -376,12 +380,57 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 			}
 		} else if ran {
 			res.Earlier = true
+			res.Solved = d.Solved[id]
 		}
 		res.Best = r.Best
 		rep.Results = append(rep.Results, res)
 	}
 	rep.Done = len(d.Solved) == len(d.Templates)
 	return rep, w.Save()
+}
+
+// Status reports the drill without running tests: each passed template's split, recomputed from its first-pass time.
+// Elapsed runs to the last pass once every template has passed, else to now; it is zero before Start.
+func (w *Workspace) Status(now time.Time) (Report, error) {
+	d := w.State.Drill
+	if d == nil {
+		return Report{}, ErrNoDrill
+	}
+	rep := Report{Started: d.Started, Done: len(d.Solved) == len(d.Templates)}
+	group := map[time.Time]int{}
+	var times []time.Time
+	for _, t := range d.Solved {
+		if group[t] == 0 {
+			times = append(times, t)
+		}
+		group[t]++
+	}
+	slices.SortFunc(times, func(a, b time.Time) int { return a.Compare(b) })
+	split := map[time.Time]time.Duration{}
+	prev := d.Started
+	for _, t := range times {
+		split[t] = t.Sub(prev) / time.Duration(group[t])
+		prev = t
+	}
+	switch {
+	case d.Started.IsZero():
+	case rep.Done && len(times) > 0:
+		rep.Elapsed = times[len(times)-1].Sub(d.Started)
+	default:
+		rep.Elapsed = now.Sub(d.Started)
+	}
+	for _, id := range d.Templates {
+		res := Result{ID: id, Pending: true}
+		if t, ok := d.Solved[id]; ok {
+			res = Result{ID: id, Passed: true, Solved: t, Split: split[t]}
+		}
+		if r, ok := w.State.History[id]; ok {
+			res.Best = r.Best
+			res.NewBest = res.Passed && r.Best == res.Split
+		}
+		rep.Results = append(rep.Results, res)
+	}
+	return rep, nil
 }
 
 // Check runs the tests and records the outcome.
@@ -398,6 +447,8 @@ func (r Report) Summary() string {
 	var b strings.Builder
 	for _, res := range r.Results {
 		switch {
+		case res.Pending:
+			fmt.Fprintf(&b, "· %s\n", res.ID)
 		case !res.Passed:
 			fmt.Fprintf(&b, "✗ %s\n", res.ID)
 		case res.Earlier:
@@ -411,6 +462,10 @@ func (r Report) Summary() string {
 	state := "in progress"
 	if r.Done {
 		state = "all templates passed"
+	}
+	if r.Started.IsZero() {
+		b.WriteString("clock not started\n")
+		return b.String()
 	}
 	fmt.Fprintf(&b, "%s, %s total\n", state, r.Elapsed.Round(time.Second))
 	return b.String()

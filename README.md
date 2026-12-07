@@ -20,6 +20,7 @@ kata-machine warmup -t "word ladder" -t "redundant connection" -r "partition equ
 kata-machine warmup -n 2 -r sliding-window      # review can be a problem, template, or section
 kata-machine start                              # start the clock when you sit down
 kata-machine test                               # per-template split since the last pass, plus your best
+kata-machine status [--json]                    # where the drill stands, without running tests
 kata-machine test -v union-find                 # go test output, one template
 
 kata-machine drill graphs nearest dijkstra      # any templates or whole sections; no args = everything
@@ -33,7 +34,8 @@ wipes the previous stubs; the clock waits for `start` (or `--start`). `-t` names
 templates go first and the focus section fills the rest. A template's split is the time from the start (or the previous
 template's first pass) to its own first pass. Best splits are saved in `~/katas/state.json`.
 
-The `/warmup` Claude Code skill (`~/.claude/skills/warmup`) fills in `focus`, `-t` and `-r` from LeetGrinder.
+The `/warmup` Claude Code skill (`~/.claude/skills/warmup`) fills in `focus`, `-t` and `-r` from LeetGrinder, and
+`/warmup log` records the finished drill in Career (the "Daily warmup" schedule session plus a "Template drills" note).
 
 Sections: arrays-hashing, two-pointers, sliding-window, binary-search, linked-list, stack, trees, tries,
 backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerplate is never drilled: in Dijkstra the
