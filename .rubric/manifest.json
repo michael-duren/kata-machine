@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "files": {
+    ".agents/skills/rubric-style/SKILL.md": {
+      "hash": "b41fbad21eccb40a0bd68a33757d52e15ac3bcaa85f2416242bd7ac044552473",
+      "kind": "managed"
+    },
+    ".agents/skills/rubric-testing/SKILL.md": {
+      "hash": "a96cb3893f45801c600d0fc6e7a7b1f7d4376f75ee4299c5ffa8f0dab273c145",
+      "kind": "managed"
+    },
+    ".agents/skills/rubric-workflow/SKILL.md": {
+      "hash": "1ab328cec8dec2a43c3420613ec8c6484c6f773a72e6a0771fd8572b5098efbf",
+      "kind": "managed"
+    },
+    ".github/workflows/ci.yml": {
+      "hash": "2a76f20dcd8af4c406757879280d95b3e95014c9f43fac1ee811facc4d27d7af",
+      "kind": "managed"
+    },
+    ".golangci.yml": {
+      "hash": "7f34b85b751bc9d2b042d64c1a9e56bb50680cbd6dd0fa0b3867b2bb22f24ab0",
+      "kind": "managed"
+    },
+    ".rubric/check.sh": {
+      "hash": "321a9714cc72c7756daddca1ce8ec7a9999df36aec9252779356c9b4ea1d93d9",
+      "kind": "managed"
+    },
+    ".rubric/style.md": {
+      "hash": "a3d5abb8d330c76e9143d5d6eef2b22a872a5f03d683005f4fd722651394496e",
+      "kind": "managed"
+    },
+    ".rubric/style/analyze.go": {
+      "hash": "4d36ccd566fc33bc681b2ca24baeb9f2362cd798ea98ce5cc68d9642f7893524",
+      "kind": "managed"
+    },
+    ".rubric/style/analyze_test.go": {
+      "hash": "a59de201d8ed2fa599434f93f22e7b4c0b3f7b012948f2b782b6046d0bf90f18",
+      "kind": "managed"
+    },
+    ".rubric/style/main.go": {
+      "hash": "10d1f1278aca624ac9ddbf4833e2a01a4ee022a0593c49604c69a48162096793",
+      "kind": "managed"
+    },
+    ".rubric/style/tree.go": {
+      "hash": "6323a407a87f00fe40a84cde9deb7682f13ab85f43931f102b1c8ce0cf78dbf9",
+      "kind": "managed"
+    },
+    ".rubric/style/tree_test.go": {
+      "hash": "674d9aa0bb21f054dbee114b430ea52213f77f3036bf420c1806a7a507bfa94d",
+      "kind": "managed"
+    },
+    "AGENTS.md": {
+      "hash": "f324b09adcbc1d54cc8a00e9c57dd7fe004acae3539f8932c72dcf274ec8cba0",
+      "kind": "guidance"
+    },
+    "Makefile": {
+      "hash": "3b5260bf0bf073cb3d47ece7d375f499e79360ce2cf6d2bdaf816d3f3a1d4b11",
+      "kind": "managed"
+    }
+  }
+}

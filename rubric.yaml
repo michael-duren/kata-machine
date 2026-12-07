@@ -1,0 +1,179 @@
+schema: 1
+project:
+  module: github.com/michael-duren/kata-machine
+  name: kata-machine
+  description: ""
+  go: 1.26.7
+  starter: module
+features:
+  http: none
+  database: none
+  access: none
+  cli: cobra
+  tui: bubbletea
+  config: stdlib
+  web: none
+  e2e: none
+tooling:
+  skills: true
+  lint: true
+  makefile: true
+  actions: true
+entry_points:
+  - name: cli
+    dir: cmd/cli
+  - name: tui
+    dir: cmd/tui
+commands:
+  - name: setup
+    dir: .
+    argv:
+      - go
+      - mod
+      - tidy
+    env: []
+  - name: build
+    dir: .
+    argv:
+      - go
+      - build
+      - ./...
+    env: []
+  - name: test
+    dir: .
+    argv:
+      - go
+      - test
+      - ./...
+    env: []
+  - name: lint
+    dir: .
+    argv:
+      - sh
+      - .rubric/check.sh
+      - lint
+    env: []
+  - name: run-cli
+    dir: .
+    argv:
+      - go
+      - run
+      - ./cmd/cli
+    env: []
+  - name: run-tui
+    dir: .
+    argv:
+      - go
+      - run
+      - ./cmd/tui
+    env: []
+evidence:
+  - field: dependency
+    value: charm.land/bubbletea/v2@v2.0.9
+    source: go.mod
+  - field: dependency
+    value: github.com/spf13/cobra@v1.10.2
+    source: go.mod
+  - field: features.cli
+    value: cobra
+    source: internal/cli/command.go
+  - field: features.tui
+    value: bubbletea
+    source: cmd/tui/main.go
+  - field: features.tui
+    value: bubbletea
+    source: internal/tui/model.go
+  - field: library
+    value: charm.land/bubbletea/v2
+    source: cmd/tui/main.go
+  - field: library
+    value: charm.land/bubbletea/v2
+    source: internal/tui/model.go
+  - field: library
+    value: context
+    source: cmd/cli/main.go
+  - field: library
+    value: context
+    source: cmd/tui/main.go
+  - field: library
+    value: context
+    source: internal/cli/command.go
+  - field: library
+    value: context
+    source: internal/tui/model.go
+  - field: library
+    value: errors
+    source: cmd/tui/main.go
+  - field: library
+    value: fmt
+    source: cmd/cli/main.go
+  - field: library
+    value: fmt
+    source: cmd/tui/main.go
+  - field: library
+    value: fmt
+    source: internal/config/config.go
+  - field: library
+    value: fmt
+    source: internal/config/settings.go
+  - field: library
+    value: github.com/michael-duren/kata-machine/internal/cli
+    source: cmd/cli/main.go
+  - field: library
+    value: github.com/michael-duren/kata-machine/internal/config
+    source: cmd/cli/main.go
+  - field: library
+    value: github.com/michael-duren/kata-machine/internal/config
+    source: cmd/tui/main.go
+  - field: library
+    value: github.com/michael-duren/kata-machine/internal/tui
+    source: cmd/tui/main.go
+  - field: library
+    value: github.com/spf13/cobra
+    source: internal/cli/command.go
+  - field: library
+    value: io
+    source: internal/cli/command.go
+  - field: library
+    value: net
+    source: internal/config/settings.go
+  - field: library
+    value: os
+    source: cmd/cli/main.go
+  - field: library
+    value: os
+    source: cmd/tui/main.go
+  - field: library
+    value: os/signal
+    source: cmd/cli/main.go
+  - field: library
+    value: os/signal
+    source: cmd/tui/main.go
+  - field: library
+    value: strings
+    source: internal/tui/model.go
+  - field: package
+    value: internal/cli
+    source: internal/cli
+  - field: package
+    value: internal/config
+    source: internal/config
+  - field: package
+    value: internal/tui
+    source: internal/tui
+  - field: project.go
+    value: 1.26.7
+    source: go.mod
+  - field: project.module
+    value: github.com/michael-duren/kata-machine
+    source: go.mod
+generator:
+  version: dev
+  template: 1
+  go: 1.26.7
+  dependencies:
+    charm.land/bubbletea/v2: v2.0.9
+    github.com/spf13/cobra: v1.10.2
+  tools:
+    golangci-lint: v2.13.2
+style: rubric-go-v1
