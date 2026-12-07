@@ -18,9 +18,9 @@ Module `github.com/michael-duren/kata-machine` (Go 1.26.7).
 - `cmd/tui`: tui executable wiring, startup, and shutdown only
 - `internal/tui`: tui behavior and its tests
 - `internal/config`: runtime settings loading and its tests
-- `internal/katas`: kata catalog, embedded reference solutions and tests, stub generation
-- `internal/katas/catalog/<pkg>`: one reference kata per package (solution + test, both shipped to practice days)
-- `internal/practice`: practice workspace (nested `practice` Go module with `dayN/<pkg>` directories)
+- `internal/katas`: template catalog (NC150 sections, problem mapping), embedded reference solutions and tests, stub generation
+- `internal/katas/catalog/<pkg>`: one reference template per package (solution + test, both shipped to the practice folder)
+- `internal/practice`: practice workspace (nested `practice` Go module, `state.json` focus/drill/history, warm-up picks, go test runs)
 
 ## Commands
 
@@ -67,8 +67,9 @@ Follow `.rubric/style.md`. Sources, in precedence order after the overrides belo
 
 ## Katas
 
-- A kata's test file must use only the exported API: it is copied next to the generated stub.
+- Katas are small generic templates, not full problems; list the NC150 problems each one underlies in `Problems`.
+- A kata's test file must use only the exported API (plus `Provided:` code): it is copied next to the generated stub.
 - Doc comments are the task statement; keep the pattern hint on a line or sentence starting with `Template:`
-  (stripped by `kata-machine new --no-hints`).
+  (stripped by `--no-hints`). Mark boilerplate to keep in stubs (heap types, helpers) with `Provided:` in its doc.
 - Register new kata packages in `catalog` in `internal/katas/katas.go`; `go test ./internal/katas` enforces it.
 - golangci-lint v2.13.2 cannot read Go 1.27+ export data; run lint with `GOTOOLCHAIN=go1.26.7` on newer local Go.

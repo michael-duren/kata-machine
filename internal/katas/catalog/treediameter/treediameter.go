@@ -1,4 +1,4 @@
-// Package treediameter is the "return one thing, track a global answer" tree DFS kata.
+// Package treediameter is the tree DFS template: bottom-up (return a value, track a global) and top-down (pass state).
 package treediameter
 
 // TreeNode is a binary tree node.
@@ -39,4 +39,24 @@ func MaxPathSum(root *TreeNode) int {
 	}
 	gain(root)
 	return best
+}
+
+// GoodNodes counts nodes whose value is >= every value on the path from the root to them.
+// Template (top-down): dfs(n, state) passes path state (here the max so far) down to the children.
+func GoodNodes(root *TreeNode) int {
+	var dfs func(n *TreeNode, best int) int
+	dfs = func(n *TreeNode, best int) int {
+		if n == nil {
+			return 0
+		}
+		good := 0
+		if n.Val >= best {
+			good, best = 1, n.Val
+		}
+		return good + dfs(n.Left, best) + dfs(n.Right, best)
+	}
+	if root == nil {
+		return 0
+	}
+	return dfs(root, root.Val)
 }

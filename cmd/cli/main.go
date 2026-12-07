@@ -10,6 +10,7 @@ import (
 
 	"github.com/michael-duren/kata-machine/internal/cli"
 	"github.com/michael-duren/kata-machine/internal/config"
+	"github.com/michael-duren/kata-machine/internal/practice"
 )
 
 func main() {
@@ -31,6 +32,6 @@ func run(ctx context.Context) error {
 		Out:  os.Stdout,
 		Root: settings.PracticeDir,
 		Now:  time.Now,
-		Exec: cli.Exec,
+		Run:  practice.Exec,
 	})
 }

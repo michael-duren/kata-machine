@@ -1,20 +1,12 @@
-// Package searchanswer is the binary search on the answer space kata.
+// Package searchanswer is the binary search on a monotone predicate template ("search on the answer").
 package searchanswer
 
-// MinEatingSpeed returns the smallest integer speed k so all piles are eaten within h hours (ceil(p/k) hours each).
-// Template: answer range [lo, hi], monotone feasible(k); find the first feasible value with lower-bound search.
-func MinEatingSpeed(piles []int, h int) int {
-	lo, hi := 1, 1
-	for _, p := range piles {
-		hi = max(hi, p)
-	}
+// First returns the smallest x in [lo, hi) with ok(x) true, or hi if none; ok must be false...false true...true.
+// Template: for lo < hi { mid := lo + (hi-lo)/2; if ok(mid) { hi = mid } else { lo = mid + 1 } }; return lo.
+func First(lo, hi int, ok func(int) bool) int {
 	for lo < hi {
 		mid := lo + (hi-lo)/2
-		hours := 0
-		for _, p := range piles {
-			hours += (p + mid - 1) / mid
-		}
-		if hours <= h {
+		if ok(mid) {
 			hi = mid
 		} else {
 			lo = mid + 1
@@ -23,28 +15,35 @@ func MinEatingSpeed(piles []int, h int) int {
 	return lo
 }
 
-// ShipWithinDays returns the least ship capacity that ships weights, in order, within days days.
-func ShipWithinDays(weights []int, days int) int {
-	lo, hi := 0, 0
-	for _, w := range weights {
-		lo = max(lo, w)
-		hi += w
-	}
+// Last returns the largest x in [lo, hi) with ok(x) true, or lo-1 if none; ok must be true...true false...false.
+// Template: mirror of First (first x where ok is false, minus one).
+func Last(lo, hi int, ok func(int) bool) int {
+	start := lo
 	for lo < hi {
 		mid := lo + (hi-lo)/2
-		need, load := 1, 0
-		for _, w := range weights {
-			if load+w > mid {
-				need++
-				load = 0
-			}
-			load += w
-		}
-		if need <= days {
-			hi = mid
-		} else {
+		if ok(mid) {
 			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return lo
+	if lo == start {
+		return start - 1
+	}
+	return lo - 1
+}
+
+// MinEatingSpeed solves Koko Eating Bananas with First: the least speed k in [1, max pile] finishing within h hours.
+func MinEatingSpeed(piles []int, h int) int {
+	top := 1
+	for _, p := range piles {
+		top = max(top, p)
+	}
+	return First(1, top+1, func(k int) bool {
+		hours := 0
+		for _, p := range piles {
+			hours += (p + k - 1) / k
+		}
+		return hours <= h
+	})
 }

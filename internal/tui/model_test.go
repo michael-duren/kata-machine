@@ -1,10 +1,16 @@
 package tui
 
 import (
+	"context"
 	"errors"
-	"strconv"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -12,187 +18,252 @@ import (
 	"github.com/michael-duren/kata-machine/internal/practice"
 )
 
-func update(t *testing.T, m tea.Model, msg tea.Msg) (Model, tea.Cmd) {
-	t.Helper()
-	next, cmd := m.Update(msg)
-	model, ok := next.(Model)
-	if !ok {
-		t.Fatalf("Update returned %T", next)
-	}
-	return model, cmd
+type env struct {
+	root  string
+	now   time.Time
+	pass  map[string]bool
+	fail  error
+	runs  [][]string
+	edits []string
 }
 
-func press(t *testing.T, m Model, keys ...tea.KeyPressMsg) Model {
+func newEnv(t *testing.T) *env {
+	return &env{root: filepath.Join(t.TempDir(), "practice"), now: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC), pass: map[string]bool{}}
+}
+
+func (e *env) deps() Deps {
+	return Deps{
+		Root: e.root,
+		Now:  func() time.Time { return e.now },
+		Run: func(_ context.Context, _ string, out io.Writer, _ string, args ...string) error {
+			e.runs = append(e.runs, args)
+			if e.fail != nil {
+				return e.fail
+			}
+			failed := false
+			for _, a := range args {
+				if pkg, ok := strings.CutPrefix(a, "./"); ok {
+					if e.pass[pkg] {
+						_, _ = fmt.Fprintf(out, "ok  \tpractice/%s\t0.001s\n", pkg)
+					} else {
+						_, _ = fmt.Fprintf(out, "--- FAIL: TestThing (0.00s)\n    %s_test.go:9: wrong answer\nFAIL\nFAIL\tpractice/%s\t0.001s\n", pkg, pkg)
+						failed = true
+					}
+				}
+			}
+			if failed {
+				return &exec.ExitError{}
+			}
+			return nil
+		},
+		Editor: func(path string) *exec.Cmd {
+			e.edits = append(e.edits, path)
+			return exec.Command("true")
+		},
+	}
+}
+
+func press(t *testing.T, m Model, keys ...string) (Model, tea.Cmd) {
 	t.Helper()
+	var cmd tea.Cmd
 	for _, k := range keys {
-		m, _ = update(t, m, k)
-	}
-	return m
-}
-
-func key(r rune) tea.KeyPressMsg {
-	return tea.KeyPressMsg{Code: r, Text: string(r)}
-}
-
-var space = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-
-func selectedIDs(m Model) []string {
-	var out []string
-	for i, s := range m.selected {
-		if s {
-			out = append(out, m.items[i].ID)
+		var next tea.Model
+		code := rune(k[0])
+		if len(k) > 1 {
+			code = map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "space": tea.KeySpace, "down": tea.KeyDown, "up": tea.KeyUp}[k]
 		}
-	}
-	return out
-}
-
-func TestQuit(t *testing.T) {
-	for _, k := range []tea.KeyPressMsg{key('q'), {Code: tea.KeyEscape}, {Code: 'c', Mod: tea.ModCtrl}} {
-		_, cmd := New(nil).Update(k)
-		if cmd == nil {
-			t.Fatalf("%s produced no command", k.String())
+		msg := tea.KeyPressMsg{Code: code}
+		if len(k) == 1 {
+			msg.Text = k
 		}
-		if _, ok := cmd().(tea.QuitMsg); !ok {
-			t.Fatalf("%s: expected quit message", k.String())
-		}
+		next, cmd = m.Update(msg)
+		m = next.(Model)
 	}
+	return m, cmd
 }
 
-func TestInitialView(t *testing.T) {
-	m := New(nil)
-	if m.Init() != nil {
-		t.Fatal("Init should start no command")
-	}
-	view := m.View().Content
-	first := katas.All()[0]
-	for _, want := range []string{"0/" + strconv.Itoa(len(katas.All())) + " selected", "hints on", first.Category, "> [ ] " + first.ID, "enter create"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("view missing %q:\n%s", want, view)
-		}
-	}
-}
-
-func TestMoveAndSelect(t *testing.T) {
-	m := press(t, New(nil), key('k'), space, key('j'), key('j'), space)
-	all := katas.All()
-	got := selectedIDs(m)
-	if len(got) != 2 || got[0] != all[0].ID || got[1] != all[2].ID {
-		t.Fatalf("selected = %v", got)
-	}
-	m = press(t, m, key('G'))
-	if m.cursor != len(all)-1 {
-		t.Fatalf("G cursor = %d", m.cursor)
-	}
-	m = press(t, m, key('j'))
-	if m.cursor != len(all)-1 {
-		t.Fatalf("cursor moved past end: %d", m.cursor)
-	}
-	m = press(t, m, key('g'), key('x'))
-	if m.selected[0] {
-		t.Fatal("x did not toggle the first kata off")
-	}
-}
-
-func TestCategoryAndAll(t *testing.T) {
-	m := press(t, New(nil), key('c'))
-	want := katas.InCategory(katas.All()[0].Category)
-	if got := selectedIDs(m); len(got) != len(want) {
-		t.Fatalf("category select = %v; want %d katas", got, len(want))
-	}
-	m = press(t, m, key('c'))
-	if got := selectedIDs(m); len(got) != 0 {
-		t.Fatalf("second c should clear the category: %v", got)
-	}
-	m = press(t, m, key('a'))
-	if got := selectedIDs(m); len(got) != len(katas.All()) {
-		t.Fatalf("a selected %d", len(got))
-	}
-	m = press(t, m, key('a'))
-	if got := selectedIDs(m); len(got) != 0 {
-		t.Fatalf("second a should clear: %v", got)
-	}
-}
-
-func TestCreate(t *testing.T) {
-	var gotKatas []katas.Kata
-	var gotHints bool
-	m := New(func(ks []katas.Kata, hints bool) (practice.Day, error) {
-		gotKatas, gotHints = ks, hints
-		return practice.Day{Number: 4, Dir: "practice/day4", Katas: []string{ks[0].ID}}, nil
-	})
-	m, cmd := update(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if cmd != nil || !strings.Contains(m.status, "Nothing selected") {
-		t.Fatalf("enter with nothing selected: cmd=%v status=%q", cmd, m.status)
-	}
-	m = press(t, m, space, key('h'))
-	m, cmd = update(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+func run(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
 	if cmd == nil {
-		t.Fatal("enter produced no command")
+		t.Fatal("expected a command")
 	}
-	m, _ = update(t, m, cmd())
-	if len(gotKatas) != 1 || gotKatas[0].ID != katas.All()[0].ID || gotHints {
-		t.Fatalf("create got %v hints=%v", gotKatas, gotHints)
-	}
-	if !strings.Contains(m.status, "Created day 4") || len(selectedIDs(m)) != 0 {
-		t.Fatalf("status=%q selected=%v", m.status, selectedIDs(m))
-	}
-	if !strings.Contains(m.View().Content, "hints off") {
-		t.Fatal("view does not show hints off")
-	}
+	next, _ := m.Update(cmd())
+	return next.(Model)
 }
 
-func TestCreateFailure(t *testing.T) {
-	m := New(func([]katas.Kata, bool) (practice.Day, error) { return practice.Day{}, errors.New("disk full") })
-	m = press(t, m, space)
-	m, cmd := update(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	m, _ = update(t, m, cmd())
-	if m.status != "Error: disk full" || len(selectedIDs(m)) != 1 {
-		t.Fatalf("status=%q selected=%v", m.status, selectedIDs(m))
-	}
-	unavailable := press(t, New(nil), space)
-	unavailable, cmd = update(t, unavailable, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if cmd != nil || !strings.Contains(unavailable.status, "not available") {
-		t.Fatalf("nil create: cmd=%v status=%q", cmd, unavailable.status)
-	}
+func view(m Model) string {
+	return m.View().Content
 }
 
-func TestWindowClipsAndScrolls(t *testing.T) {
-	m, cmd := update(t, New(nil), tea.WindowSizeMsg{Width: 30, Height: 12})
-	if cmd != nil || m.width != 30 || m.height != 12 {
-		t.Fatalf("model size = %dx%d", m.width, m.height)
-	}
-	m = press(t, m, key('G'))
-	lines := strings.Split(strings.TrimSuffix(m.View().Content, "\n"), "\n")
-	if len(lines) > 12 {
-		t.Fatalf("view has %d lines for height 12", len(lines))
-	}
-	found := false
-	for _, line := range lines {
-		if len([]rune(line)) > 30 {
-			t.Fatalf("line %q exceeds width", line)
-		}
-		if strings.HasPrefix(line, "> ") {
-			found = true
+func contains(t *testing.T, got string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Errorf("view missing %q:\n%s", w, got)
 		}
 	}
-	if !found {
-		t.Fatalf("cursor not visible after scrolling:\n%s", m.View().Content)
+}
+
+func TestPickerSelectAndDrill(t *testing.T) {
+	e := newEnv(t)
+	m := New(t.Context(), e.deps())
+	if m.Init() == nil {
+		t.Fatal("Init returned no tick")
 	}
-	m, _ = update(t, m, tea.WindowSizeMsg{Width: -1, Height: -1})
-	if m.width != 0 || m.height != 0 {
-		t.Fatalf("negative size kept: %dx%d", m.width, m.height)
+	all := katas.All()
+	contains(t, view(m), "> [ ] "+all[0].ID, all[0].Section, "w warmup")
+	m, _ = press(t, m, "space", "j", "k", "up", "j", "space", "j", "space", "space")
+	contains(t, view(m), "[x] "+all[0].ID, "> [ ] "+all[2].ID)
+	m, _ = press(t, m, "enter")
+	if m.screen != drillScreen {
+		t.Fatalf("enter did not start a drill; status %q", m.status)
+	}
+	contains(t, view(m), "drill  0s  0/2 passed", "· "+all[0].ID, "· "+all[1].ID, "clock started", "e edit+test")
+	if _, err := os.Stat(filepath.Join(e.root, all[0].Pkg, all[0].Pkg+".go")); err != nil {
+		t.Fatal("stub not written")
+	}
+
+	m, _ = press(t, m, "esc")
+	m, _ = press(t, m, "enter")
+	if got := m.ws.State.Drill.Templates; len(got) != 1 || got[0] != all[2].ID {
+		t.Fatalf("drill with nothing selected = %v; want cursor template", got)
 	}
 }
 
-func TestUnrelatedMessage(t *testing.T) {
-	type other struct{}
-	before := New(nil)
-	after, cmd := update(t, before, other{})
-	if cmd != nil || after.View().Content != before.View().Content {
-		t.Fatal("unrelated message changed state")
+func TestSectionSelectAndFocusWarmup(t *testing.T) {
+	e := newEnv(t)
+	m := New(t.Context(), e.deps())
+	m, _ = press(t, m, "w")
+	if m.screen != pickScreen || !strings.Contains(m.status, "no focus") {
+		t.Fatalf("warmup without focus: screen %v status %q", m.screen, m.status)
 	}
-	after, cmd = update(t, before, key('z'))
-	if cmd != nil || after.View().Content != before.View().Content {
-		t.Fatal("unbound key changed state")
+	m, _ = press(t, m, "d")
+	if m.status != practice.ErrNoDrill.Error() {
+		t.Fatalf("d without drill: %q", m.status)
+	}
+	first := katas.All()[0].Section
+	m, _ = press(t, m, "s")
+	for _, k := range katas.InSection(first) {
+		if !m.selected[k.ID] {
+			t.Fatalf("s did not select %s", k.ID)
+		}
+	}
+	m, _ = press(t, m, "s")
+	if m.selected[katas.InSection(first)[0].ID] {
+		t.Fatal("second s did not clear the section")
+	}
+	m, _ = press(t, m, "f")
+	contains(t, view(m), first+"  ★ focus", "focus: "+first)
+	m, _ = press(t, m, "w")
+	if got := len(m.ws.State.Drill.Templates); got != min(warmupSize, len(katas.InSection(first))) {
+		t.Fatalf("warmup drilled %d templates", got)
+	}
+	m, _ = press(t, m, "esc", "f")
+	if len(m.ws.State.Focus) != 0 {
+		t.Fatalf("f did not toggle focus off: %v", m.ws.State.Focus)
+	}
+	back := New(t.Context(), e.deps())
+	if back.screen != drillScreen {
+		t.Fatal("reopening with a drill should land on the drill view")
+	}
+}
+
+func TestDrillTestAndEdit(t *testing.T) {
+	e := newEnv(t)
+	ws, err := practice.Open(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uf, _ := katas.Find("union-find")
+	tr, _ := katas.Find("trie")
+	if err := ws.Drill([]katas.Kata{uf, tr}, true, e.now); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), e.deps())
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	next, cmd := m.Update(tickMsg(e.now))
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("tick did not reschedule")
+	}
+
+	e.now = e.now.Add(3 * time.Minute)
+	e.pass["unionfind"] = true
+	m, cmd = press(t, m, "t")
+	if !m.testing {
+		t.Fatal("not marked testing")
+	}
+	if blocked, _ := press(t, m, "j"); blocked.dcursor != 0 {
+		t.Fatal("keys not blocked while testing")
+	}
+	m = run(t, m, cmd)
+	contains(t, view(m), "✓ union-find", "3m0s  new best", "✗ trie", "wrong answer", "drill  3m0s  1/2 passed")
+	if strings.Contains(view(m), "ok  \tpractice") {
+		t.Fatal("passing output shown")
+	}
+
+	m, cmd = press(t, m, "j", "e")
+	if cmd == nil {
+		t.Fatal("e returned no command")
+	}
+	next, cmd = m.Update(editedMsg{id: "trie"})
+	m = next.(Model)
+	e.pass["trie"] = true
+	e.now = e.now.Add(time.Minute)
+	m = run(t, m, cmd)
+	if got := strings.Join(e.runs[len(e.runs)-1], " "); got != "test -count=1 ./trie" {
+		t.Fatalf("edit+test ran %q", got)
+	}
+	contains(t, view(m), "✓ trie", "1m0s  new best", "all templates passed", "(best 3m0s)")
+	if m.output != nil {
+		t.Fatalf("output kept after passing: %v", m.output)
+	}
+
+	next, _ = m.Update(editedMsg{id: "trie", err: errors.New("exit 1")})
+	m = next.(Model)
+	contains(t, view(m), "editor: exit 1")
+
+	e.fail = errors.New("go missing")
+	m, cmd = press(t, m, "t")
+	m = run(t, m, cmd)
+	contains(t, view(m), "go missing")
+
+	m.deps.Editor = nil
+	m, _ = press(t, m, "e")
+	contains(t, view(m), "no editor configured")
+	if _, cmd := press(t, m, "q"); cmd == nil {
+		t.Fatal("q did not quit")
+	}
+}
+
+func TestOpenError(t *testing.T) {
+	e := newEnv(t)
+	if err := os.MkdirAll(e.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.root, "state.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), Deps{Root: e.root})
+	contains(t, view(m), "state.json")
+	m, _ = press(t, m, "j")
+	if m.cursor != 0 {
+		t.Fatal("keys handled without a workspace")
+	}
+	if _, cmd := press(t, m, "q"); cmd == nil {
+		t.Fatal("q did not quit")
+	}
+}
+
+func TestFailureLines(t *testing.T) {
+	out := "=== RUN   TestA\nok  \tpractice/a\t0.1s\n\n--- FAIL: TestB\n    b_test.go:3: bad\nFAIL\n"
+	got := failureLines(out)
+	if len(got) != 2 || !strings.Contains(got[1], "bad") {
+		t.Fatalf("failureLines = %q", got)
+	}
+	long := strings.Repeat("x\n", 20)
+	if len(failureLines(long)) != outputRows {
+		t.Fatal("output not capped")
 	}
 }

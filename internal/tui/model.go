@@ -1,9 +1,14 @@
-// Package tui implements the application's terminal interface: a kata picker that creates practice days.
+// Package tui implements the terminal interface: a template picker with focus marks, and the current drill with timing.
 package tui
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"os/exec"
+	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -12,177 +17,317 @@ import (
 )
 
 const (
-	help       = "j/k move  space pick  c category  a all  h hints  enter create  q quit"
-	chromeRows = 4
+	pickHelp   = "j/k move  space select  s section  f focus  w warmup  enter drill  d drill view  q quit"
+	drillHelp  = "j/k move  e edit+test  t test all  esc picker  q quit"
+	outputRows = 6
+	warmupSize = 3
 )
 
-// CreateFunc writes a practice day for the chosen katas; hints keeps "Template:" notes in the stubs.
-type CreateFunc func(ks []katas.Kata, hints bool) (practice.Day, error)
+// Deps are the outside-world hooks the model needs.
+type Deps struct {
+	Root   string
+	Run    practice.Runner
+	Now    func() time.Time
+	Editor func(path string) *exec.Cmd
+}
 
-type createdMsg struct {
-	day practice.Day
+type screen int
+
+const (
+	pickScreen screen = iota
+	drillScreen
+)
+
+type tickMsg time.Time
+
+type testedMsg struct {
+	passed map[string]bool
+	output string
+	err    error
+}
+
+type editedMsg struct {
+	id  string
 	err error
 }
 
-// Model is the picker state; construct it with New.
+// Model is the TUI state; construct it with New.
 type Model struct {
-	items    []katas.Kata
-	selected []bool
+	ctx      context.Context
+	deps     Deps
+	ws       *practice.Workspace
+	all      []katas.Kata
+	selected map[string]bool
+	screen   screen
 	cursor   int
-	hints    bool
-	create   CreateFunc
+	dcursor  int
 	status   string
+	output   []string
+	testing  bool
 	width    int
-	height   int
 }
 
-// New returns a picker over every kata that calls create when the user confirms a selection.
-func New(create CreateFunc) Model {
-	items := katas.All()
-	return Model{
-		items:    items,
-		selected: make([]bool, len(items)),
-		hints:    true,
-		create:   create,
-		status:   "Pick katas for today's session.",
+// New opens the workspace under deps.Root, starting on the drill view if a drill exists.
+func New(ctx context.Context, deps Deps) Model {
+	if deps.Now == nil {
+		deps.Now = time.Now
 	}
+	if deps.Run == nil {
+		deps.Run = practice.Exec
+	}
+	m := Model{ctx: ctx, deps: deps, all: katas.All(), selected: map[string]bool{}}
+	ws, err := practice.Open(deps.Root)
+	if err != nil {
+		m.status = err.Error()
+		return m
+	}
+	m.ws = ws
+	if ws.State.Drill != nil {
+		m.screen = drillScreen
+	}
+	return m
 }
 
-// Init starts no commands.
+// Init starts the clock.
 func (m Model) Init() tea.Cmd {
-	return nil
+	return tick()
 }
 
-// Update applies msg and returns the next model and command.
+func tick() tea.Cmd {
+	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// Update handles keys, the clock, editor exits, and test results.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+	case tickMsg:
+		return m, tick()
+	case editedMsg:
+		if msg.err != nil {
+			m.status = "editor: " + msg.err.Error()
+			return m, nil
+		}
+		return m.test([]string{msg.id})
+	case testedMsg:
+		return m.tested(msg), nil
 	case tea.KeyPressMsg:
 		return m.key(msg.String())
-	case tea.WindowSizeMsg:
-		m.width, m.height = max(msg.Width, 0), max(msg.Height, 0)
-	case createdMsg:
-		if msg.err != nil {
-			m.status = "Error: " + msg.err.Error()
-			break
-		}
-		m.status = fmt.Sprintf("Created day %d (%d katas) in %s. Run: kata-machine test", msg.day.Number, len(msg.day.Katas), msg.day.Dir)
-		m.selected = make([]bool, len(m.items))
 	}
 	return m, nil
 }
 
 func (m Model) key(k string) (tea.Model, tea.Cmd) {
-	switch k {
-	case "q", "esc", "ctrl+c":
+	if k == "q" || k == "ctrl+c" {
 		return m, tea.Quit
-	case "down", "j":
-		m.cursor = min(m.cursor+1, len(m.items)-1)
-	case "up", "k":
+	}
+	if m.ws == nil || m.testing {
+		return m, nil
+	}
+	if m.screen == drillScreen {
+		return m.drillKey(k)
+	}
+	return m.pickKey(k)
+}
+
+func (m Model) pickKey(k string) (tea.Model, tea.Cmd) {
+	cur := m.all[m.cursor]
+	switch k {
+	case "j", "down":
+		m.cursor = min(m.cursor+1, len(m.all)-1)
+	case "k", "up":
 		m.cursor = max(m.cursor-1, 0)
-	case "g", "home":
-		m.cursor = 0
-	case "G", "end":
-		m.cursor = len(m.items) - 1
-	case "space", "x":
-		m.selected[m.cursor] = !m.selected[m.cursor]
-	case "c":
-		m.toggle(func(k katas.Kata) bool { return k.Category == m.items[m.cursor].Category })
-	case "a":
-		m.toggle(func(katas.Kata) bool { return true })
-	case "h":
-		m.hints = !m.hints
+	case "space", " ":
+		m.selected[cur.ID] = !m.selected[cur.ID]
+	case "s":
+		section := katas.InSection(cur.Section)
+		on := !slices.ContainsFunc(section, func(k katas.Kata) bool { return m.selected[k.ID] })
+		for _, k := range section {
+			m.selected[k.ID] = on
+		}
+	case "f":
+		focus := slices.Clone(m.ws.State.Focus)
+		if i := slices.Index(focus, cur.Section); i >= 0 {
+			focus = slices.Delete(focus, i, i+1)
+		} else {
+			focus = append(focus, cur.Section)
+		}
+		m.status = "focus: " + strings.Join(focus, ", ")
+		if err := m.ws.SetFocus(focus); err != nil {
+			m.status = err.Error()
+		}
+	case "w":
+		plan, err := m.ws.Warmup(practice.WarmupRequest{Count: warmupSize})
+		if err != nil {
+			m.status = err.Error()
+			return m, nil
+		}
+		return m.drill(plan.Katas), nil
 	case "enter":
-		return m.confirm()
+		var ks []katas.Kata
+		for _, k := range m.all {
+			if m.selected[k.ID] {
+				ks = append(ks, k)
+			}
+		}
+		if len(ks) == 0 {
+			ks = []katas.Kata{cur}
+		}
+		return m.drill(ks), nil
+	case "d":
+		if m.ws.State.Drill == nil {
+			m.status = practice.ErrNoDrill.Error()
+			return m, nil
+		}
+		m.screen = drillScreen
 	}
 	return m, nil
 }
 
-func (m *Model) toggle(match func(katas.Kata) bool) {
-	all := true
-	for i, k := range m.items {
-		if match(k) && !m.selected[i] {
-			all = false
-		}
+func (m Model) drill(ks []katas.Kata) Model {
+	if err := m.ws.Drill(ks, true, m.deps.Now()); err != nil {
+		m.status = err.Error()
+		return m
 	}
-	for i, k := range m.items {
-		if match(k) {
-			m.selected[i] = !all
-		}
-	}
+	m.selected = map[string]bool{}
+	m.screen, m.dcursor, m.output = drillScreen, 0, nil
+	m.status = fmt.Sprintf("drill: %d templates in %s, clock started", len(ks), m.ws.Root)
+	return m
 }
 
-func (m Model) confirm() (tea.Model, tea.Cmd) {
-	var chosen []katas.Kata
-	for i, k := range m.items {
-		if m.selected[i] {
-			chosen = append(chosen, k)
+func (m Model) drillKey(k string) (tea.Model, tea.Cmd) {
+	ids := m.ws.State.Drill.Templates
+	switch k {
+	case "j", "down":
+		m.dcursor = min(m.dcursor+1, len(ids)-1)
+	case "k", "up":
+		m.dcursor = max(m.dcursor-1, 0)
+	case "esc":
+		m.screen = pickScreen
+	case "t":
+		return m.test(nil)
+	case "e", "enter":
+		if m.deps.Editor == nil {
+			m.status = "no editor configured"
+			return m, nil
 		}
+		id := ids[m.dcursor]
+		k, _ := katas.Find(id)
+		path := m.ws.Dir(k) + "/" + k.Pkg + ".go"
+		return m, tea.ExecProcess(m.deps.Editor(path), func(err error) tea.Msg { return editedMsg{id: id, err: err} })
 	}
-	if len(chosen) == 0 {
-		m.status = "Nothing selected: press space to pick a kata, c for a category, a for all."
-		return m, nil
-	}
-	if m.create == nil {
-		m.status = "Creating days is not available."
-		return m, nil
-	}
-	create, hints := m.create, m.hints
-	m.status = fmt.Sprintf("Creating day with %d katas...", len(chosen))
+	return m, nil
+}
+
+func (m Model) test(ids []string) (tea.Model, tea.Cmd) {
+	m.testing = true
+	m.status = "testing…"
+	ws, run, ctx := m.ws, m.deps.Run, m.ctx
 	return m, func() tea.Msg {
-		day, err := create(chosen, hints)
-		return createdMsg{day: day, err: err}
+		var buf bytes.Buffer
+		passed, err := ws.RunTests(ctx, run, &buf, ids, false)
+		return testedMsg{passed: passed, output: buf.String(), err: err}
 	}
 }
 
-// View renders the kata list around the cursor plus status and key help, clipped to the window.
+func (m Model) tested(msg testedMsg) Model {
+	m.testing = false
+	if msg.err != nil {
+		m.status = msg.err.Error()
+		return m
+	}
+	rep, err := m.ws.Record(msg.passed, m.deps.Now())
+	if err != nil {
+		m.status = err.Error()
+		return m
+	}
+	m.output = nil
+	if slices.ContainsFunc(rep.Results, func(r practice.Result) bool { return !r.Passed }) {
+		m.output = failureLines(msg.output)
+	}
+	m.status = strings.TrimRight(rep.Summary(), "\n")
+	return m
+}
+
+func failureLines(out string) []string {
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "ok ") || t == "FAIL" || strings.HasPrefix(t, "=== RUN") {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	return keep[:min(len(keep), outputRows)]
+}
+
+// View renders the current screen.
 func (m Model) View() tea.View {
-	lines, cursorLine := m.listLines()
-	if m.height > chromeRows {
-		visible := m.height - chromeRows
-		start := min(max(cursorLine-visible/2, 0), max(len(lines)-visible, 0))
-		lines = lines[start:min(start+visible, len(lines))]
+	var b strings.Builder
+	b.WriteString("kata-machine\n\n")
+	switch {
+	case m.ws == nil:
+	case m.screen == drillScreen:
+		m.drillView(&b)
+	default:
+		m.pickView(&b)
 	}
-	count := 0
-	for _, s := range m.selected {
-		if s {
-			count++
-		}
+	if m.status != "" {
+		b.WriteString("\n" + m.status + "\n")
 	}
-	hints := "on"
-	if !m.hints {
-		hints = "off"
+	for _, l := range m.output {
+		b.WriteString("  " + l + "\n")
 	}
-	header := fmt.Sprintf("kata-machine  %d/%d selected  hints %s", count, len(m.items), hints)
-	out := append([]string{header, ""}, lines...)
-	out = append(out, m.status, help)
-	if m.width > 0 {
-		for i, line := range out {
-			if r := []rune(line); len(r) > m.width {
-				out[i] = string(r[:m.width])
-			}
-		}
+	help := pickHelp
+	if m.screen == drillScreen {
+		help = drillHelp
 	}
-	return tea.NewView(strings.Join(out, "\n") + "\n")
+	b.WriteString("\n" + help + "\n")
+	return tea.NewView(b.String())
 }
 
-func (m Model) listLines() ([]string, int) {
-	var lines []string
-	cursorLine := 0
-	category := ""
-	for i, k := range m.items {
-		if k.Category != category {
-			category = k.Category
-			lines = append(lines, category)
+func (m Model) pickView(b *strings.Builder) {
+	section := ""
+	for i, k := range m.all {
+		if k.Section != section {
+			section = k.Section
+			mark := ""
+			if slices.Contains(m.ws.State.Focus, section) {
+				mark = "  ★ focus"
+			}
+			fmt.Fprintf(b, "%s%s\n", section, mark)
 		}
-		pointer, box := "  ", "[ ]"
+		cursor, sel := "  ", "[ ]"
 		if i == m.cursor {
-			pointer = "> "
-			cursorLine = len(lines)
+			cursor = "> "
 		}
-		if m.selected[i] {
-			box = "[x]"
+		if m.selected[k.ID] {
+			sel = "[x]"
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %-20s %s", pointer, box, k.ID, k.Title))
+		fmt.Fprintf(b, "%s%s %-18s %s%s\n", cursor, sel, k.ID, k.Title, best(m.ws, k.ID))
 	}
-	return lines, cursorLine
+}
+
+func (m Model) drillView(b *strings.Builder) {
+	d := m.ws.State.Drill
+	fmt.Fprintf(b, "drill  %s  %d/%d passed\n\n", m.deps.Now().Sub(d.Started).Round(time.Second), len(d.Solved), len(d.Templates))
+	for i, id := range d.Templates {
+		cursor, mark := "  ", "·"
+		if i == m.dcursor {
+			cursor = "> "
+		}
+		if _, ok := d.Solved[id]; ok {
+			mark = "✓"
+		}
+		k, _ := katas.Find(id)
+		fmt.Fprintf(b, "%s%s %-18s %s%s\n", cursor, mark, id, k.Title, best(m.ws, id))
+	}
+}
+
+func best(ws *practice.Workspace, id string) string {
+	if r, ok := ws.State.History[id]; ok && r.Best > 0 {
+		return fmt.Sprintf("  (best %s)", r.Best.Round(time.Second))
+	}
+	return ""
 }

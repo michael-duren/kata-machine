@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
-	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,22 +17,20 @@ import (
 	"github.com/michael-duren/kata-machine/internal/practice"
 )
 
-type call struct {
-	dir  string
-	name string
-	args []string
-}
-
 type harness struct {
-	out   bytes.Buffer
-	root  string
-	now   time.Time
-	calls []call
-	fail  error
+	out  bytes.Buffer
+	root string
+	now  time.Time
+	pass map[string]bool
+	err  error
 }
 
 func newHarness(t *testing.T) *harness {
-	return &harness{root: filepath.Join(t.TempDir(), "practice"), now: time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)}
+	return &harness{
+		root: filepath.Join(t.TempDir(), "practice"),
+		now:  time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC),
+		pass: map[string]bool{},
+	}
 }
 
 func (h *harness) env() Env {
@@ -40,11 +38,25 @@ func (h *harness) env() Env {
 		Out:  &h.out,
 		Root: h.root,
 		Now:  func() time.Time { return h.now },
-		Rand: rand.New(rand.NewPCG(1, 2)),
-		Exec: func(_ context.Context, dir string, out io.Writer, name string, args ...string) error {
-			h.calls = append(h.calls, call{dir, name, args})
-			_, _ = io.WriteString(out, "fake go test output\n")
-			return h.fail
+		Run: func(_ context.Context, _ string, out io.Writer, _ string, args ...string) error {
+			if h.err != nil {
+				return h.err
+			}
+			failed := false
+			for _, a := range args {
+				if pkg, ok := strings.CutPrefix(a, "./"); ok {
+					if h.pass[pkg] {
+						_, _ = fmt.Fprintf(out, "ok  \tpractice/%s\t0.001s\n", pkg)
+					} else {
+						_, _ = fmt.Fprintf(out, "FAIL\tpractice/%s\t0.001s\n", pkg)
+						failed = true
+					}
+				}
+			}
+			if failed {
+				return &exec.ExitError{}
+			}
+			return nil
 		},
 	}
 }
@@ -55,200 +67,167 @@ func (h *harness) run(t *testing.T, args ...string) error {
 	return Run(t.Context(), args, h.env())
 }
 
+func (h *harness) must(t *testing.T, args ...string) string {
+	t.Helper()
+	if err := h.run(t, args...); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, h.out.String())
+	}
+	return h.out.String()
+}
+
+func contains(t *testing.T, got string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Errorf("output missing %q:\n%s", w, got)
+		}
+	}
+}
+
+func lacks(t *testing.T, got string, banned ...string) {
+	t.Helper()
+	for _, b := range banned {
+		if strings.Contains(got, b) {
+			t.Errorf("output has %q:\n%s", b, got)
+		}
+	}
+}
+
 func TestList(t *testing.T) {
 	h := newHarness(t)
-	if err := h.run(t, "list"); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"graphs", "union-find", "dynamic-programming", "edit-distance"} {
-		if !strings.Contains(h.out.String(), want) {
-			t.Errorf("list output missing %q", want)
-		}
-	}
-	if err := h.run(t, "list", "-c", "heap"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(h.out.String(), "median-stream") || strings.Contains(h.out.String(), "dijkstra") {
-		t.Errorf("filtered list = %s", h.out.String())
-	}
-	if err := h.run(t, "list", "-c", "bogus"); err == nil {
-		t.Fatal("unknown category accepted")
+	contains(t, h.must(t, "list"), "graphs", "union-find", "nearest", "48 templates")
+	out := h.must(t, "list", "-s", "binary-search", "-p")
+	contains(t, out, "nearest", "Time Based Key Value Store", "Koko Eating Bananas")
+	lacks(t, out, "dijkstra")
+	if err := h.run(t, "list", "-s", "bogus"); err == nil {
+		t.Fatal("unknown section accepted")
 	}
 }
 
-func TestNewAll(t *testing.T) {
+func TestLookup(t *testing.T) {
 	h := newHarness(t)
-	if err := h.run(t, "new"); err != nil {
-		t.Fatal(err)
+	contains(t, h.must(t, "lookup", "daily", "temperatures"), "monotonic-stack")
+	contains(t, h.must(t, "lookup", "course schedule"), "topo-sort", "cycle-detection")
+	if err := h.run(t, "lookup", "zzz"); err == nil {
+		t.Fatal("unknown problem accepted")
 	}
-	day, err := practice.Latest(h.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(day.Katas) != len(katas.All()) {
-		t.Fatalf("day has %d katas; want all %d", len(day.Katas), len(katas.All()))
-	}
-	if !strings.Contains(h.out.String(), "Created day 1") {
-		t.Errorf("output = %s", h.out.String())
+	if err := h.run(t, "lookup"); err == nil {
+		t.Fatal("missing argument accepted")
 	}
 }
 
-func TestNewSelection(t *testing.T) {
+func TestFocus(t *testing.T) {
 	h := newHarness(t)
-	if err := h.run(t, "new", "-c", "heap", "dijkstra", "minheap"); err != nil {
-		t.Fatal(err)
+	contains(t, h.must(t, "focus"), "No focus", "graphs")
+	contains(t, h.must(t, "focus", "graphs", "trees"), "Focus: graphs, trees")
+	contains(t, h.must(t, "focus"), "Focus: graphs, trees")
+	contains(t, h.must(t, "list", "-s", "graphs"), "graphs  (focus)")
+	if err := h.run(t, "focus", "nope"); err == nil {
+		t.Fatal("unknown section accepted")
 	}
-	day, err := practice.Latest(h.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"min-heap", "top-k", "merge-k-sorted", "median-stream", "dijkstra"}
-	if !slices.Equal(day.Katas, want) {
-		t.Fatalf("katas = %v; want %v", day.Katas, want)
-	}
+	contains(t, h.must(t, "focus", "--clear"), "No focus")
 }
 
-func TestNewRandomNoHints(t *testing.T) {
+func TestWarmupAndTest(t *testing.T) {
 	h := newHarness(t)
-	if err := h.run(t, "new", "-n", "3", "--no-hints", "-c", "graphs"); err != nil {
-		t.Fatal(err)
+	if err := h.run(t, "warmup"); !errors.Is(err, practice.ErrNoFocus) {
+		t.Fatalf("warmup without focus = %v", err)
 	}
-	day, err := practice.Latest(h.root)
-	if err != nil {
-		t.Fatal(err)
+	h.must(t, "focus", "graphs")
+	graphs := katas.InSection("graphs")
+	out := h.must(t, "warmup", "-r", "daily temperatures")
+	contains(t, out, "Drill: 4 templates", graphs[0].ID, graphs[2].ID, "monotonic-stack", "kata-machine test")
+	lacks(t, out, graphs[3].ID)
+	if _, err := os.Stat(filepath.Join(h.root, "nextgreater", "nextgreater.go")); err != nil {
+		t.Fatal("review stub not written")
 	}
-	if len(day.Katas) != 3 {
-		t.Fatalf("random pick gave %v", day.Katas)
-	}
-	for _, id := range day.Katas {
-		k, _ := katas.Find(id)
-		if k.Category != "graphs" {
-			t.Errorf("random pick %s outside category", id)
-		}
-		stub, err := os.ReadFile(filepath.Join(day.Dir, k.Pkg, k.Pkg+".go"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(stub), "Template:") {
-			t.Errorf("%s stub kept hints", id)
-		}
-	}
-}
 
-func TestNewErrors(t *testing.T) {
-	h := newHarness(t)
-	for _, args := range [][]string{{"new", "nope"}, {"new", "-c", "nope"}, {"new", "-n", "-1"}} {
-		if err := h.run(t, args...); err == nil {
-			t.Errorf("%v accepted", args)
-		}
-	}
-	if _, err := practice.Latest(h.root); !errors.Is(err, practice.ErrNoDays) {
-		t.Fatalf("failed commands created a day: %v", err)
-	}
-}
-
-func TestTest(t *testing.T) {
-	h := newHarness(t)
-	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNoDays) {
-		t.Fatalf("test before new = %v", err)
-	}
-	if err := h.run(t, "new", "kmp", "trie"); err != nil {
-		t.Fatal(err)
-	}
-	h.now = h.now.Add(90 * time.Second)
-	if err := h.run(t, "test"); err != nil {
-		t.Fatal(err)
-	}
-	last := h.calls[len(h.calls)-1]
-	if last.dir != h.root || last.name != "go" || !slices.Equal(last.args, []string{"test", "-count=1", "./day1/..."}) {
-		t.Fatalf("exec = %+v", last)
-	}
-	if !strings.Contains(h.out.String(), "fake go test output") || !strings.Contains(h.out.String(), "1m30s since start") {
-		t.Errorf("output = %s", h.out.String())
-	}
-	if err := h.run(t, "test", "-v", "-d", "1", "trie"); err != nil {
-		t.Fatal(err)
-	}
-	last = h.calls[len(h.calls)-1]
-	if !slices.Equal(last.args, []string{"test", "-count=1", "-v", "./day1/trie"}) {
-		t.Fatalf("exec args = %v", last.args)
-	}
-}
-
-func TestTestErrors(t *testing.T) {
-	h := newHarness(t)
-	if err := h.run(t, "new", "kmp"); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"test", "trie"}, {"test", "nope"}, {"test", "-d", "9"}, {"test", "-d", "-1"}} {
-		if err := h.run(t, args...); err == nil {
-			t.Errorf("%v accepted", args)
-		}
-	}
-	h.fail = errors.New("exit status 1")
+	h.now = h.now.Add(4 * time.Minute)
+	h.pass[graphs[0].Pkg] = true
 	err := h.run(t, "test")
-	if err == nil || !errors.Is(err, h.fail) || !strings.Contains(err.Error(), "tests failed") {
-		t.Fatalf("failing tests = %v", err)
+	if !errors.Is(err, ErrTestsFailed) {
+		t.Fatalf("partial test = %v", err)
 	}
-	if !strings.Contains(h.out.String(), "since start") {
-		t.Errorf("elapsed not reported on failure: %s", h.out.String())
+	contains(t, h.out.String(), "✓ "+graphs[0].ID, "4m0s  new best", "✗ monotonic-stack", "in progress, 4m0s total")
+	lacks(t, h.out.String(), "FAIL\tpractice")
+
+	for _, id := range []string{graphs[1].ID, graphs[2].ID, "monotonic-stack"} {
+		k, _ := katas.Find(id)
+		h.pass[k.Pkg] = true
+	}
+	h.now = h.now.Add(6 * time.Minute)
+	contains(t, h.must(t, "test", "-v"), "ok  \tpractice/", "(passed earlier)", "2m0s  new best", "all templates passed, 10m0s total")
+	contains(t, h.must(t, "list", "-s", "graphs"), "(best 4m0s)")
+
+	out = h.must(t, "warmup", "-n", "2")
+	contains(t, out, "Drill: 2 templates", graphs[3].ID, graphs[4].ID)
+	if err := h.run(t, "warmup", "-n", "-1"); err == nil {
+		t.Fatal("negative count accepted")
+	}
+	contains(t, h.must(t, "warmup", "-n", "1", "-r", "zzz"), `no template for "zzz", skipped`, "Drill: 1 templates")
+	h.must(t, "focus", "--clear")
+	out = h.must(t, "warmup", "-t", "redundant connection", "-t", "word ladder", "-r", "partition equal subset sum")
+	contains(t, out, "Drill: 4 templates", "cycle-detection", "implicit-bfs", "union-find", "knapsack-01")
+	if err := h.run(t, "warmup", "-t", "zzz"); err == nil {
+		t.Fatal("warmup with nothing matched accepted")
+	}
+}
+
+func TestDrill(t *testing.T) {
+	h := newHarness(t)
+	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNoDrill) {
+		t.Fatalf("test before drill = %v", err)
+	}
+	contains(t, h.must(t, "drill", "advanced-graphs", "nearest", "dijkstra"), "Drill: 4 templates", "dijkstra", "mst", "bellman-ford", "nearest")
+	contains(t, h.must(t, "drill"), "Drill: 48 templates")
+	if err := h.run(t, "drill", "nope"); err == nil {
+		t.Fatal("unknown template accepted")
+	}
+	stub, err := os.ReadFile(filepath.Join(h.root, "trie", "trie.go"))
+	if err != nil || !strings.Contains(string(stub), "Template:") {
+		t.Fatalf("hinted stub: %v", err)
+	}
+	h.must(t, "drill", "trie", "--no-hints")
+	stub, _ = os.ReadFile(filepath.Join(h.root, "trie", "trie.go"))
+	if strings.Contains(string(stub), "Template:") {
+		t.Fatal("--no-hints kept hints")
+	}
+	if err := h.run(t, "test", "bits"); err == nil {
+		t.Fatal("testing a template outside the drill accepted")
+	}
+	h.err = errors.New("go: not found")
+	if err := h.run(t, "test"); err == nil || errors.Is(err, ErrTestsFailed) {
+		t.Fatalf("runner error = %v", err)
 	}
 }
 
 func TestSolution(t *testing.T) {
 	h := newHarness(t)
-	if err := h.run(t, "solution", "union-find"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(h.out.String(), "func (uf *UnionFind) Find(x int) int") {
-		t.Errorf("solution output = %s", h.out.String())
-	}
+	contains(t, h.must(t, "solution", "nearest"), "func Closest(nums []int, x int) int")
 	if err := h.run(t, "solution", "nope"); err == nil {
-		t.Fatal("unknown kata accepted")
-	}
-	if err := h.run(t, "solution"); err == nil {
-		t.Fatal("missing argument accepted")
+		t.Fatal("unknown template accepted")
 	}
 }
 
-func TestHelpAndUnknown(t *testing.T) {
+func TestHelpAndErrors(t *testing.T) {
 	h := newHarness(t)
 	for _, args := range [][]string{{"--help"}, {"help"}, {}} {
-		if err := h.run(t, args...); err != nil {
-			t.Fatalf("%v: %v", args, err)
-		}
-		for _, want := range []string{"new", "test", "list", "solution"} {
-			if !strings.Contains(h.out.String(), want) {
-				t.Fatalf("%v: help missing %q", args, want)
-			}
-		}
+		contains(t, h.must(t, args...), "warmup", "focus", "drill", "test", "lookup", "solution")
 	}
-	for _, args := range [][]string{{"bogus"}, {"--bogus"}, {"list", "extra"}} {
+	for _, args := range [][]string{{"bogus"}, {"--bogus"}, {"list", "extra"}, {"warmup", "extra"}} {
 		if err := h.run(t, args...); err == nil {
 			t.Errorf("%v accepted", args)
 		}
 	}
-}
-
-func TestCancelledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	var out bytes.Buffer
-	err := Exec(ctx, t.TempDir(), &out, "go", "version")
-	if err == nil {
-		t.Fatal("Exec ran with a cancelled context")
+	if err := os.MkdirAll(h.root, 0o755); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestExec(t *testing.T) {
-	var out bytes.Buffer
-	if err := Exec(t.Context(), t.TempDir(), &out, "go", "env", "GOVERSION"); err != nil {
-		t.Skipf("go tool unavailable: %v", err)
+	if err := os.WriteFile(filepath.Join(h.root, "state.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "go") {
-		t.Fatalf("output = %q", out.String())
-	}
-	if err := Exec(t.Context(), t.TempDir(), &out, "go", "definitely-not-a-command"); err == nil {
-		t.Fatal("failing command reported success")
+	for _, args := range [][]string{{"list"}, {"focus"}, {"warmup"}, {"drill"}, {"test"}, {"lookup", "koko"}} {
+		if err := h.run(t, args...); err == nil {
+			t.Errorf("%v accepted corrupt state", args)
+		}
 	}
 }

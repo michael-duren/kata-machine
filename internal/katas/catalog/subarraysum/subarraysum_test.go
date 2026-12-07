@@ -1,6 +1,9 @@
 package subarraysum
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCountK(t *testing.T) {
 	cases := []struct {
@@ -20,18 +23,15 @@ func TestCountK(t *testing.T) {
 	}
 }
 
-func TestLongestK(t *testing.T) {
-	cases := []struct {
-		nums    []int
-		k, want int
-	}{
-		{[]int{1, -1, 5, -2, 3}, 3, 4},
-		{[]int{-2, -1, 2, 1}, 1, 2},
-		{[]int{1, 2, 3}, 7, 0},
+func TestProductExceptSelf(t *testing.T) {
+	cases := []struct{ in, want []int }{
+		{[]int{1, 2, 3, 4}, []int{24, 12, 8, 6}},
+		{[]int{-1, 1, 0, -3, 3}, []int{0, 0, 9, 0, 0}},
+		{[]int{2, 3}, []int{3, 2}},
 	}
 	for _, c := range cases {
-		if got := LongestK(c.nums, c.k); got != c.want {
-			t.Errorf("LongestK(%v, %d) = %d; want %d", c.nums, c.k, got, c.want)
+		if got := ProductExceptSelf(c.in); !slices.Equal(got, c.want) {
+			t.Errorf("ProductExceptSelf(%v) = %v; want %v", c.in, got, c.want)
 		}
 	}
 }

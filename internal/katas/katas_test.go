@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,8 +30,8 @@ func TestCatalogMatchesDirectories(t *testing.T) {
 		}
 		ids[k.ID] = true
 		delete(dirs, k.Pkg)
-		if k.Title == "" || k.Category == "" {
-			t.Errorf("kata %s is missing a title or category", k.ID)
+		if k.Title == "" || k.Section == "" || len(k.Problems) == 0 {
+			t.Errorf("kata %s is missing a title, section, or problems", k.ID)
 		}
 	}
 	for d := range dirs {
@@ -38,7 +39,7 @@ func TestCatalogMatchesDirectories(t *testing.T) {
 	}
 }
 
-func TestFindAndCategories(t *testing.T) {
+func TestFindAndSections(t *testing.T) {
 	if k, ok := Find("union-find"); !ok || k.Pkg != "unionfind" {
 		t.Fatalf("Find(union-find) = %+v, %v", k, ok)
 	}
@@ -49,36 +50,76 @@ func TestFindAndCategories(t *testing.T) {
 		t.Fatal("Find(nope) succeeded")
 	}
 	total := 0
-	for _, c := range Categories() {
-		got := InCategory(c)
+	for _, s := range Sections() {
+		got := InSection(s)
 		if len(got) == 0 {
-			t.Errorf("category %s is empty", c)
+			t.Errorf("section %s is empty", s)
 		}
 		total += len(got)
 	}
 	if total != len(All()) {
-		t.Fatalf("categories cover %d katas; want %d", total, len(All()))
+		t.Fatalf("sections cover %d katas; want %d", total, len(All()))
 	}
-	if InCategory("nope") != nil {
-		t.Fatal("unknown category returned katas")
+	if InSection("nope") != nil {
+		t.Fatal("unknown section returned katas")
+	}
+}
+
+func TestForProblem(t *testing.T) {
+	ids := func(ks []Kata) []string {
+		var out []string
+		for _, k := range ks {
+			out = append(out, k.ID)
+		}
+		return out
+	}
+	cases := map[string][]string{
+		"daily temperatures": {"monotonic-stack"},
+		"  KOKO ":            {"search-answer"},
+		"course schedule ii": {"topo-sort", "cycle-detection"},
+		"redundant":          {"cycle-detection", "union-find"},
+	}
+	for q, want := range cases {
+		if got := ids(ForProblem(q)); !slices.Equal(got, want) {
+			t.Errorf("ForProblem(%q) = %v; want %v", q, got, want)
+		}
+	}
+	if got := ForProblem(""); len(got) != 0 {
+		t.Errorf("empty query matched %v", got)
+	}
+	if got := ForProblem("no such problem"); len(got) != 0 {
+		t.Errorf("unknown problem matched %v", got)
 	}
 }
 
 func TestStubShape(t *testing.T) {
-	k, _ := Find("lru-cache")
+	k, _ := Find("union-find")
 	stub, err := k.Stub(true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(stub)
-	for _, want := range []string{"package lrucache", "type LRUCache struct{}", "func New(capacity int) *LRUCache {", "func (c *LRUCache) Get(key int) (int, bool) {", "return 0, false", "// TODO: implement", "// LRUCache is"} {
+	for _, want := range []string{"package unionfind", "type UnionFind struct{}", "func New(n int) *UnionFind {", "func (uf *UnionFind) Union(a, b int) bool {", "return false", "// TODO: implement", "// UnionFind tracks"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("stub missing %q:\n%s", want, s)
 		}
 	}
-	for _, banned := range []string{"type entry", "unlink", "pushFront", "map[int]"} {
+	for _, banned := range []string{"parent []int", "size   []int", "uf.count--"} {
 		if strings.Contains(s, banned) {
 			t.Errorf("stub leaks %q:\n%s", banned, s)
+		}
+	}
+}
+
+func TestDijkstraStubProvidesHeap(t *testing.T) {
+	k, _ := Find("dijkstra")
+	stub, err := k.Stub(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"type items []item", "func (h *items) Pop() any {", "func ShortestPaths(n int, edges [][3]int, src int) []int {\n\t// TODO: implement\n\treturn nil\n}"} {
+		if !strings.Contains(string(stub), want) {
+			t.Errorf("dijkstra stub missing %q:\n%s", want, stub)
 		}
 	}
 }
@@ -151,6 +192,49 @@ func G() {}
 	for _, want := range []string{"// F does a thing.\nfunc F()", "// G does another thing.\nfunc G()"} {
 		if !strings.Contains(string(without), want) {
 			t.Errorf("stub missing %q:\n%s", want, without)
+		}
+	}
+}
+
+func TestStubKeepsProvidedCode(t *testing.T) {
+	src := []byte(`package p
+
+import "container/heap"
+
+// item is an entry. Provided: kept.
+type item struct{ v int }
+
+// items is a heap. Provided: kept.
+type items []item
+
+func (h items) Len() int { return len(h) }
+
+type secret struct{ x int }
+
+func (s secret) Hidden() int { return s.x }
+
+// helper sums. Provided: kept too.
+func helper(a, b int) int { return a + b }
+
+// Run uses the heap.
+func Run() int {
+	h := &items{}
+	heap.Init(h)
+	return helper(1, 2)
+}
+`)
+	stub, err := Stub(src, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"type item struct{ v int }", "type items []item", "func (h items) Len() int { return len(h) }", "func helper(a, b int) int { return a + b }", "func Run() int {\n\t// TODO: implement\n\treturn 0\n}"} {
+		if !strings.Contains(string(stub), want) {
+			t.Errorf("stub missing %q:\n%s", want, stub)
+		}
+	}
+	for _, banned := range []string{"secret", "Hidden", "container/heap"} {
+		if strings.Contains(string(stub), banned) {
+			t.Errorf("stub kept %q:\n%s", banned, stub)
 		}
 	}
 }

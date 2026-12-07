@@ -1,4 +1,4 @@
-// Package subarraysum is the prefix sum plus hash map kata.
+// Package subarraysum is the prefix sum template: prefix + hash map counting, and prefix/suffix products.
 package subarraysum
 
 // CountK returns how many contiguous subarrays sum to k; values may be negative.
@@ -14,19 +14,19 @@ func CountK(nums []int, k int) int {
 	return total
 }
 
-// LongestK returns the length of the longest contiguous subarray summing to k, or 0 if none.
-// Template variant: store the first index each prefix appears at, with prefix 0 at index -1.
-func LongestK(nums []int, k int) int {
-	first := map[int]int{0: -1}
-	prefix, best := 0, 0
+// ProductExceptSelf returns out[i] = product of every other element, without division.
+// Template: prefix pass left to right (out[i] = product before i), then a suffix pass right to left.
+func ProductExceptSelf(nums []int) []int {
+	out := make([]int, len(nums))
+	prefix := 1
 	for i, v := range nums {
-		prefix += v
-		if j, ok := first[prefix-k]; ok {
-			best = max(best, i-j)
-		}
-		if _, ok := first[prefix]; !ok {
-			first[prefix] = i
-		}
+		out[i] = prefix
+		prefix *= v
 	}
-	return best
+	suffix := 1
+	for i := len(nums) - 1; i >= 0; i-- {
+		out[i] *= suffix
+		suffix *= nums[i]
+	}
+	return out
 }

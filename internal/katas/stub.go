@@ -15,14 +15,14 @@ import (
 const todo = "\t// TODO: implement\n"
 
 // Stub turns reference source into a practice skeleton: exported signatures and docs stay, bodies return zero values.
-// Exported types with methods become empty structs; unexported declarations and unused imports are dropped.
+// Types with methods become empty structs and unexported code is dropped, except code documented "Provided:".
 func Stub(src []byte, hints bool) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("parse solution: %w", err)
 	}
-	s := stubber{fset: fset, src: src, receivers: receivers(f), hints: hints}
+	s := stubber{fset: fset, src: src, receivers: receivers(f), provided: provided(f), hints: hints}
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -38,7 +38,7 @@ func Stub(src []byte, hints bool) ([]byte, error) {
 	fmt.Fprintf(&out, "package %s\n\n", f.Name.Name)
 	body := s.body.String()
 	for _, spec := range f.Imports {
-		if usesImport(body, spec) {
+		if s.usesImport(spec) {
 			fmt.Fprintf(&out, "import %s\n", s.text(spec.Pos(), spec.End()))
 		}
 	}
@@ -54,7 +54,9 @@ type stubber struct {
 	fset      *token.FileSet
 	src       []byte
 	receivers map[string]bool
+	provided  map[string]bool
 	hints     bool
+	kept      []ast.Node
 	body      strings.Builder
 }
 
@@ -76,11 +78,20 @@ func (s *stubber) doc(groups ...*ast.CommentGroup) {
 }
 
 func (s *stubber) funcDecl(d *ast.FuncDecl) {
+	if isProvided(d.Doc) || (d.Recv != nil && s.provided[recvName(d.Recv).Name]) {
+		s.kept = append(s.kept, d)
+		s.verbatim(d.Doc, d.Pos(), d.End())
+		return
+	}
 	if !d.Name.IsExported() || d.Body == nil {
 		return
 	}
 	if d.Recv != nil && !recvName(d.Recv).IsExported() {
 		return
+	}
+	s.kept = append(s.kept, d.Type)
+	if d.Recv != nil {
+		s.kept = append(s.kept, d.Recv)
 	}
 	s.doc(d.Doc)
 	s.body.WriteString(s.text(d.Pos(), d.Body.Lbrace) + "{\n" + todo + s.zeroReturn(d.Type.Results) + "}\n\n")
@@ -94,6 +105,12 @@ func (s *stubber) genDecl(d *ast.GenDecl) {
 	for _, spec := range d.Specs {
 		switch sp := spec.(type) {
 		case *ast.TypeSpec:
+			if s.provided[sp.Name.Name] {
+				s.kept = append(s.kept, sp)
+				s.doc(sp.Doc, groupDoc(d, single))
+				s.body.WriteString("type " + s.text(sp.Pos(), sp.End()) + "\n\n")
+				continue
+			}
 			if !sp.Name.IsExported() {
 				continue
 			}
@@ -102,11 +119,13 @@ func (s *stubber) genDecl(d *ast.GenDecl) {
 				s.body.WriteString("type " + sp.Name.Name + " struct{}\n\n")
 				continue
 			}
+			s.kept = append(s.kept, sp)
 			s.body.WriteString("type " + s.text(sp.Pos(), sp.End()) + "\n\n")
 		case *ast.ValueSpec:
 			if !anyExported(sp.Names) {
 				continue
 			}
+			s.kept = append(s.kept, sp)
 			s.doc(sp.Doc, groupDoc(d, single))
 			s.body.WriteString(d.Tok.String() + " " + s.text(sp.Pos(), sp.End()) + "\n\n")
 		}
@@ -157,7 +176,7 @@ func recvName(list *ast.FieldList) *ast.Ident {
 	}
 }
 
-func usesImport(body string, spec *ast.ImportSpec) bool {
+func (s *stubber) usesImport(spec *ast.ImportSpec) bool {
 	p, err := strconv.Unquote(spec.Path.Value)
 	if err != nil {
 		return false
@@ -166,7 +185,18 @@ func usesImport(body string, spec *ast.ImportSpec) bool {
 	if spec.Name != nil {
 		name = spec.Name.Name
 	}
-	return strings.Contains(body, name+".")
+	used := false
+	for _, n := range s.kept {
+		ast.Inspect(n, func(node ast.Node) bool {
+			if sel, ok := node.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == name {
+					used = true
+				}
+			}
+			return !used
+		})
+	}
+	return used
 }
 
 func (s *stubber) zeroReturn(results *ast.FieldList) string {
@@ -217,4 +247,32 @@ func stripHints(doc string) string {
 		}
 	}
 	return strings.Join(kept, "\n")
+}
+
+const providedMarker = "Provided:"
+
+func isProvided(g *ast.CommentGroup) bool {
+	return g != nil && strings.Contains(g.Text(), providedMarker)
+}
+
+func provided(f *ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, decl := range f.Decls {
+		d, ok := decl.(*ast.GenDecl)
+		if !ok || d.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range d.Specs {
+			sp := spec.(*ast.TypeSpec)
+			if isProvided(sp.Doc) || (len(d.Specs) == 1 && isProvided(d.Doc)) {
+				out[sp.Name.Name] = true
+			}
+		}
+	}
+	return out
+}
+
+func (s *stubber) verbatim(doc *ast.CommentGroup, from, to token.Pos) {
+	s.doc(doc)
+	s.body.WriteString(s.text(from, to) + "\n\n")
 }

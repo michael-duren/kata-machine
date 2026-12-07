@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/michael-duren/kata-machine/internal/config"
-	"github.com/michael-duren/kata-machine/internal/katas"
 	"github.com/michael-duren/kata-machine/internal/practice"
 	"github.com/michael-duren/kata-machine/internal/tui"
 )
@@ -32,10 +33,17 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	create := func(ks []katas.Kata, hints bool) (practice.Day, error) {
-		return practice.Create(settings.PracticeDir, ks, hints, time.Now())
+	editor := strings.Fields(os.Getenv("EDITOR"))
+	if len(editor) == 0 {
+		editor = []string{"nvim"}
 	}
-	_, err = tea.NewProgram(tui.New(create), tea.WithContext(ctx)).Run()
+	deps := tui.Deps{
+		Root:   settings.PracticeDir,
+		Run:    practice.Exec,
+		Now:    time.Now,
+		Editor: func(path string) *exec.Cmd { return exec.Command(editor[0], append(editor[1:], path)...) },
+	}
+	_, err = tea.NewProgram(tui.New(ctx, deps), tea.WithContext(ctx)).Run()
 	if errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted) {
 		return nil
 	}

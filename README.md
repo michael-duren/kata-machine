@@ -1,49 +1,61 @@
 # kata-machine
 
-Drill algorithm templates (BFS, DFS, Dijkstra, union-find, two pointers, sliding window, DP, ...) until you can
-write them from memory. Each day you get a folder of stubs: signatures and doc comments, no bodies. Fill them in,
-run the tests, do it again tomorrow.
+Warm-up drills for the algorithm templates behind NeetCode 150: BFS on a grid, Kahn's topological sort, union-find,
+variable sliding window, lower bound / closest-value binary search, 0/1 knapsack, and so on. Each template is a stub
+(signatures plus doc comments, no bodies) with real tests. Fill it in, run the tests, and see your time.
 
 Module `github.com/michael-duren/kata-machine`, Go 1.26.7.
 
-## Daily loop
+## Daily warm-up
+
+Set the NC150 section you are working through, then warm up with a few of its templates (least recently drilled
+first) plus one template for whatever the day's review problem is:
 
 ```sh
-go build -o ~/.local/bin/kata-machine ./cmd/cli   # once; or use `go run ./cmd/cli`
+go build -o ~/.local/bin/kata-machine ./cmd/cli      # once
+export APP_PRACTICE_DIR=~/Code/kata-machine/practice # so it works from any directory
 
-kata-machine list                       # 81 katas in 17 categories
-kata-machine new                        # practice/dayN with every kata
-kata-machine new -c graphs -c trees     # only some categories
-kata-machine new -n 5 --no-hints        # 5 random katas, docs without the "Template:" hint
-kata-machine new dijkstra union-find    # specific katas
-kata-machine test                       # go test the latest day; prints time since the day started
-kata-machine test union-find -v         # one kata, verbose
-kata-machine test -d 3                  # an older day
-kata-machine solution union-find        # print the reference solution
-go run ./cmd/tui                        # interactive picker: space pick, c category, a all, h hints, enter create
+kata-machine focus graphs                       # saved; several sections are fine
+kata-machine warmup -r "daily temperatures"     # 3 graph templates + monotonic-stack
+kata-machine warmup -n 2 -r sliding-window      # review can be a problem, template, or section
+kata-machine test                               # per-template split since the last pass, plus your best
+kata-machine test -v union-find                 # go test output, one template
+
+kata-machine drill graphs nearest dijkstra      # any templates or whole sections; no args = everything
+kata-machine lookup course schedule             # which templates a problem is built on
+kata-machine list -p                            # every template with the problems it covers
+kata-machine solution nearest
 ```
 
-The practice root defaults to `./practice`; set `APP_PRACTICE_DIR` (for example
-`export APP_PRACTICE_DIR=~/Code/kata-machine/practice`) so the binary works from any directory.
+Every `warmup`/`drill` wipes the previous stubs and starts the clock. A template's split is the time from the start (or
+the previous template's first pass) to its own first pass. Best splits are saved in `practice/state.json`.
 
-`practice/` is its own Go module (`module practice`), so unfinished stubs never break the main module's
-build, tests or lint. It is git-ignored. Open Neovim inside `practice/` (or anywhere in the repo; gopls
-picks up the nested module) to get completion while you practice.
+Sections: arrays-hashing, two-pointers, sliding-window, binary-search, linked-list, stack, trees, tries,
+backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerplate is never drilled: in Dijkstra the
+`container/heap` type is provided in the stub.
 
-## How katas work
+## TUI
 
-Every kata is a real, tested package under `internal/katas/catalog/<pkg>/`:
+`go run ./cmd/tui`. Picker: `space` select, `s` select section, `f` toggle the section as focus, `w` warm up from
+focus, `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `e` opens the stub
+in `$EDITOR` (default `nvim`) and tests it when you quit the editor, `t` tests all, `esc` back.
 
-- `<pkg>.go` is the reference solution; its doc comments describe the task, and a `Template:` line sums up the pattern.
-- `<pkg>_test.go` tests it with `go test ./...`. The same file is copied into practice days.
+`practice/` is its own Go module (`module practice`), so unfinished stubs never break the main module's build, tests
+or lint. It is git-ignored.
 
-Stubs are generated from the reference: exported signatures and docs stay, bodies become `// TODO` plus a
-zero-value return (so each test fails on its own instead of panicking), structs that have methods (`UnionFind`,
-`LRUCache`, `MinHeap`, ...) are emptied so you design the internals, and unexported helpers are dropped.
+## How templates work
 
-To add a kata: create `internal/katas/catalog/<pkg>/` with a solution and test that pass, then register it in the
-`catalog` list in `internal/katas/katas.go`. `go test ./internal/katas` checks that every directory is registered and
-that every generated stub compiles against its test.
+Every template is a real, tested package under `internal/katas/catalog/<pkg>/`:
+
+- `<pkg>.go` is the reference solution; doc comments describe the task, and a `Template:` line sums up the pattern.
+- `<pkg>_test.go` tests it with `go test ./...`. The same file is copied into the practice folder.
+
+Stubs are generated from the reference: exported signatures and docs stay, bodies become `// TODO` plus a zero-value
+return, structs with methods are emptied, and unexported code is dropped unless its doc comment says `Provided:`.
+
+To add one: create `internal/katas/catalog/<pkg>/` with a passing solution and test, then register it (section,
+title, NC150 problems) in `catalog` in `internal/katas/katas.go`. `go test ./internal/katas` checks registration and
+that every stub compiles against its test.
 
 ## Commands
 

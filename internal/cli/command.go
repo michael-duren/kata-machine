@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -20,21 +18,15 @@ import (
 
 const program = "kata-machine"
 
+// ErrTestsFailed reports that at least one template's tests did not pass.
+var ErrTestsFailed = errors.New("tests failed")
+
 // Env carries the outside world a command touches: output, the practice root, the clock, and process execution.
 type Env struct {
 	Out  io.Writer
 	Root string
 	Now  func() time.Time
-	Exec func(ctx context.Context, dir string, out io.Writer, name string, args ...string) error
-	Rand *rand.Rand
-}
-
-// Exec runs name with args in dir, streaming combined output to out.
-func Exec(ctx context.Context, dir string, out io.Writer, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = out, out
-	return cmd.Run()
+	Run  practice.Runner
 }
 
 // Run executes the command named in args against env.
@@ -42,14 +34,16 @@ func Run(ctx context.Context, args []string, env Env) error {
 	if env.Now == nil {
 		env.Now = time.Now
 	}
-	if env.Exec == nil {
-		env.Exec = Exec
+	if env.Run == nil {
+		env.Run = practice.Exec
 	}
 	root := &cobra.Command{
 		Use:   program,
-		Short: "Drill algorithm templates until they are muscle memory",
-		Long: "kata-machine generates daily practice folders of algorithm stubs with tests.\n" +
-			"Implement the stubs, run `kata-machine test`, repeat tomorrow.",
+		Short: "Drill the algorithm templates behind NeetCode-style problems until they are automatic",
+		Long: "kata-machine writes fresh template stubs into the practice folder and times you filling them in.\n\n" +
+			"  kata-machine focus graphs                    what you are working through now\n" +
+			"  kata-machine warmup -r \"daily temperatures\"  3 focus templates + 1 for today's review\n" +
+			"  kata-machine test                            per-template splits and bests",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -57,137 +51,207 @@ func Run(ctx context.Context, args []string, env Env) error {
 	root.SetOut(env.Out)
 	root.SetErr(env.Out)
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(listCmd(env), newCmd(env), testCmd(env), solutionCmd(env))
+	root.AddCommand(listCmd(env), lookupCmd(env), focusCmd(env), warmupCmd(env), drillCmd(env), testCmd(env), solutionCmd(env))
 	return root.ExecuteContext(ctx)
 }
 
 func listCmd(env Env) *cobra.Command {
-	var categories []string
+	var sections []string
+	var problems bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List katas grouped by category",
+		Short: "List templates by section (with -p, the problems each one covers)",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			cats := katas.Categories()
-			if len(categories) > 0 {
-				if err := checkCategories(categories); err != nil {
-					return err
-				}
-				cats = categories
+			if err := practice.CheckSections(sections); err != nil {
+				return err
 			}
-			width := 0
-			for _, k := range katas.All() {
-				width = max(width, len(k.ID))
+			if len(sections) == 0 {
+				sections = katas.Sections()
+			}
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
 			}
 			var b strings.Builder
-			for i, c := range cats {
+			for i, s := range sections {
 				if i > 0 {
 					b.WriteString("\n")
 				}
-				b.WriteString(c + "\n")
-				for _, k := range katas.InCategory(c) {
-					fmt.Fprintf(&b, "  %-*s  %s\n", width, k.ID, k.Title)
+				b.WriteString(s)
+				if slices.Contains(w.State.Focus, s) {
+					b.WriteString("  (focus)")
+				}
+				b.WriteString("\n")
+				for _, k := range katas.InSection(s) {
+					b.WriteString(line(w, k))
+					if problems {
+						b.WriteString("      " + strings.Join(k.Problems, ", ") + "\n")
+					}
 				}
 			}
-			fmt.Fprintf(&b, "\n%d katas\n", len(katas.All()))
-			_, err := io.WriteString(env.Out, b.String())
-			return err
+			fmt.Fprintf(&b, "\n%d templates\n", len(katas.All()))
+			return write(env, b.String())
 		},
 	}
-	cmd.Flags().StringSliceVarP(&categories, "category", "c", nil, "only show these categories")
+	cmd.Flags().StringSliceVarP(&sections, "section", "s", nil, "only these sections")
+	cmd.Flags().BoolVarP(&problems, "problems", "p", false, "show the problems each template covers")
 	return cmd
 }
 
-func newCmd(env Env) *cobra.Command {
-	var categories []string
-	var count int
-	var noHints bool
-	cmd := &cobra.Command{
-		Use:   "new [kata...]",
-		Short: "Create the next practice day (all katas unless filtered)",
-		Example: "  kata-machine new\n" +
-			"  kata-machine new -c graphs -c trees\n" +
-			"  kata-machine new -n 5 --no-hints\n" +
-			"  kata-machine new dijkstra union-find",
-		RunE: func(_ *cobra.Command, names []string) error {
-			selected, err := selectKatas(names, categories)
-			if err != nil {
-				return err
+func lookupCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "lookup <problem>",
+		Short: "Find the templates behind a problem, e.g. lookup daily temperatures",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			q := strings.Join(args, " ")
+			ks := katas.ForProblem(q)
+			if len(ks) == 0 {
+				return fmt.Errorf("no template lists a problem matching %q", q)
 			}
-			if count < 0 {
-				return errors.New("--random must be positive")
-			}
-			if count > 0 && count < len(selected) {
-				r := env.Rand
-				if r == nil {
-					r = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
-				}
-				r.Shuffle(len(selected), func(i, j int) { selected[i], selected[j] = selected[j], selected[i] })
-				selected = selected[:count]
-			}
-			day, err := practice.Create(env.Root, selected, !noHints, env.Now())
+			w, err := practice.Open(env.Root)
 			if err != nil {
 				return err
 			}
 			var b strings.Builder
-			fmt.Fprintf(&b, "Created day %d with %d katas in %s\n", day.Number, len(day.Katas), day.Dir)
-			for _, id := range day.Katas {
-				b.WriteString("  " + id + "\n")
+			for _, k := range ks {
+				b.WriteString(line(w, k))
 			}
-			fmt.Fprintf(&b, "\nImplement the stubs, then run: %s test\n", program)
-			_, err = io.WriteString(env.Out, b.String())
-			return err
+			return write(env, b.String())
 		},
 	}
-	cmd.Flags().StringSliceVarP(&categories, "category", "c", nil, "include every kata in these categories")
-	cmd.Flags().IntVarP(&count, "random", "n", 0, "pick this many katas at random from the selection")
+}
+
+func focusCmd(env Env) *cobra.Command {
+	var reset bool
+	cmd := &cobra.Command{
+		Use:   "focus [section...]",
+		Short: "Show or set the sections you are working through (used by warmup)",
+		RunE: func(_ *cobra.Command, args []string) error {
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
+			}
+			if len(args) > 0 || reset {
+				if err := w.SetFocus(args); err != nil {
+					return err
+				}
+			}
+			if len(w.State.Focus) == 0 {
+				return write(env, "No focus. Sections: "+strings.Join(katas.Sections(), ", ")+"\n")
+			}
+			return write(env, "Focus: "+strings.Join(w.State.Focus, ", ")+"\n")
+		},
+	}
+	cmd.Flags().BoolVar(&reset, "clear", false, "clear the focus")
+	return cmd
+}
+
+func warmupCmd(env Env) *cobra.Command {
+	var req practice.WarmupRequest
+	var noHints bool
+	cmd := &cobra.Command{
+		Use:   "warmup",
+		Short: "Fresh drill: n templates (for --target problems first, then focus) + one for today's review",
+		Example: "  kata-machine warmup\n" +
+			"  kata-machine warmup -r \"daily temperatures\"\n" +
+			"  kata-machine warmup -t \"redundant connection\" -t \"word ladder\" -r \"partition equal subset sum\"",
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if req.Count < 0 {
+				return errors.New("-n must not be negative")
+			}
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
+			}
+			plan, err := w.Warmup(req)
+			if err != nil {
+				return err
+			}
+			var b strings.Builder
+			for _, u := range plan.Unmatched {
+				fmt.Fprintf(&b, "no template for %q, skipped\n", u)
+			}
+			if err := write(env, b.String()); err != nil {
+				return err
+			}
+			return drill(env, w, plan.Katas, !noHints)
+		},
+	}
+	cmd.Flags().IntVarP(&req.Count, "count", "n", 3, "templates to include besides the review")
+	cmd.Flags().StringArrayVarP(&req.Targets, "target", "t", nil, "a problem you are about to solve (repeatable); its templates go first")
+	cmd.Flags().StringVarP(&req.Review, "review", "r", "", "add a template for this problem, template, or section")
+	cmd.Flags().BoolVar(&noHints, "no-hints", false, "strip the \"Template:\" hints from stub docs")
+	return cmd
+}
+
+func drillCmd(env Env) *cobra.Command {
+	var noHints bool
+	cmd := &cobra.Command{
+		Use:   "drill [template|section...]",
+		Short: "Fresh drill of specific templates or whole sections (everything if none)",
+		Example: "  kata-machine drill graphs\n" +
+			"  kata-machine drill union-find dijkstra nearest",
+		RunE: func(_ *cobra.Command, args []string) error {
+			ks, err := selectKatas(args)
+			if err != nil {
+				return err
+			}
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
+			}
+			return drill(env, w, ks, !noHints)
+		},
+	}
 	cmd.Flags().BoolVar(&noHints, "no-hints", false, "strip the \"Template:\" hints from stub docs")
 	return cmd
 }
 
 func testCmd(env Env) *cobra.Command {
-	var dayNum int
 	var verbose bool
 	cmd := &cobra.Command{
-		Use:   "test [kata...]",
-		Short: "Run the tests for the latest (or a given) practice day",
-		RunE: func(cmd *cobra.Command, names []string) error {
-			day, err := loadDay(env.Root, dayNum)
+		Use:   "test [template...]",
+		Short: "Test the drill; each template's first pass records a split and maybe a new best",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			w, err := practice.Open(env.Root)
 			if err != nil {
 				return err
 			}
-			pkgs, err := dayPackages(day, names)
-			if err != nil {
-				return err
-			}
-			goArgs := []string{"test", "-count=1"}
+			out := io.Discard
 			if verbose {
-				goArgs = append(goArgs, "-v")
+				out = env.Out
 			}
-			goArgs = append(goArgs, pkgs...)
-			runErr := env.Exec(cmd.Context(), env.Root, env.Out, "go", goArgs...)
-			elapsed := env.Now().Sub(day.Started).Round(time.Second)
-			_, err = fmt.Fprintf(env.Out, "\nday %d: %s since start\n", day.Number, elapsed)
-			if runErr != nil {
-				return fmt.Errorf("tests failed: %w", runErr)
+			rep, err := w.Check(cmd.Context(), env.Run, out, args, verbose, env.Now)
+			if err != nil {
+				return err
 			}
-			return err
+			if err := write(env, rep.Summary()); err != nil {
+				return err
+			}
+			for _, r := range rep.Results {
+				if !r.Passed {
+					return fmt.Errorf("%w (run `%s test -v` for details)", ErrTestsFailed, program)
+				}
+			}
+			return nil
 		},
 	}
-	cmd.Flags().IntVarP(&dayNum, "day", "d", 0, "day number (default: latest)")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "pass -v to go test")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show go test output")
 	return cmd
 }
 
 func solutionCmd(env Env) *cobra.Command {
 	return &cobra.Command{
-		Use:   "solution <kata>",
-		Short: "Print the reference solution for a kata",
+		Use:   "solution <template>",
+		Short: "Print the reference implementation of a template",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			k, ok := katas.Find(args[0])
 			if !ok {
-				return unknownKata(args[0])
+				return unknown(args[0])
 			}
 			src, err := k.Solution()
 			if err != nil {
@@ -199,69 +263,60 @@ func solutionCmd(env Env) *cobra.Command {
 	}
 }
 
-func selectKatas(names, categories []string) ([]katas.Kata, error) {
-	if err := checkCategories(categories); err != nil {
-		return nil, err
+func drill(env Env, w *practice.Workspace, ks []katas.Kata, hints bool) error {
+	if err := w.Drill(ks, hints, env.Now()); err != nil {
+		return err
 	}
-	if len(names) == 0 && len(categories) == 0 {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Drill: %d templates in %s, clock started\n", len(ks), w.Root)
+	for _, k := range ks {
+		b.WriteString(line(w, k))
+	}
+	fmt.Fprintf(&b, "\nRun `%s test` as you finish each one.\n", program)
+	return write(env, b.String())
+}
+
+func line(w *practice.Workspace, k katas.Kata) string {
+	s := fmt.Sprintf("  %-18s %s", k.ID, k.Title)
+	if r, ok := w.State.History[k.ID]; ok && r.Best > 0 {
+		s += fmt.Sprintf("  (best %s)", r.Best.Round(time.Second))
+	}
+	return s + "\n"
+}
+
+func selectKatas(args []string) ([]katas.Kata, error) {
+	if len(args) == 0 {
 		return katas.All(), nil
 	}
 	var out []katas.Kata
-	for _, k := range katas.All() {
-		if slices.Contains(categories, k.Category) {
+	seen := map[string]bool{}
+	add := func(k katas.Kata) {
+		if !seen[k.ID] {
+			seen[k.ID] = true
 			out = append(out, k)
 		}
 	}
-	for _, name := range names {
-		k, ok := katas.Find(name)
+	for _, a := range args {
+		if ks := katas.InSection(a); len(ks) > 0 {
+			for _, k := range ks {
+				add(k)
+			}
+			continue
+		}
+		k, ok := katas.Find(a)
 		if !ok {
-			return nil, unknownKata(name)
+			return nil, unknown(a)
 		}
-		if !slices.Contains(out, k) {
-			out = append(out, k)
-		}
+		add(k)
 	}
 	return out, nil
 }
 
-func checkCategories(categories []string) error {
-	known := katas.Categories()
-	for _, c := range categories {
-		if !slices.Contains(known, c) {
-			return fmt.Errorf("unknown category %q; categories: %s", c, strings.Join(known, ", "))
-		}
-	}
-	return nil
+func write(env Env, s string) error {
+	_, err := io.WriteString(env.Out, s)
+	return err
 }
 
-func unknownKata(name string) error {
-	return fmt.Errorf("unknown kata %q; run `%s list` to see them", name, program)
-}
-
-func loadDay(root string, n int) (practice.Day, error) {
-	if n < 0 {
-		return practice.Day{}, errors.New("--day must be positive")
-	}
-	if n == 0 {
-		return practice.Latest(root)
-	}
-	return practice.Load(root, n)
-}
-
-func dayPackages(day practice.Day, names []string) ([]string, error) {
-	if len(names) == 0 {
-		return []string{day.Pattern()}, nil
-	}
-	var pkgs []string
-	for _, name := range names {
-		k, ok := katas.Find(name)
-		if !ok {
-			return nil, unknownKata(name)
-		}
-		if !slices.Contains(day.Katas, k.ID) {
-			return nil, fmt.Errorf("kata %q is not in day %d", k.ID, day.Number)
-		}
-		pkgs = append(pkgs, day.Package(k))
-	}
-	return pkgs, nil
+func unknown(name string) error {
+	return fmt.Errorf("unknown template or section %q; run `%s list`", name, program)
 }

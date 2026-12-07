@@ -63,3 +63,21 @@ func TestMaxPathSum(t *testing.T) {
 		}
 	}
 }
+
+func TestGoodNodes(t *testing.T) {
+	cases := []struct {
+		vals []int
+		want int
+	}{
+		{[]int{3, 1, 4, 3, null, 1, 5}, 4},
+		{[]int{3, 3, null, 4, 2}, 3},
+		{[]int{1}, 1},
+		{nil, 0},
+		{[]int{-1, -2, -1}, 2},
+	}
+	for _, c := range cases {
+		if got := GoodNodes(tree(c.vals...)); got != c.want {
+			t.Errorf("GoodNodes(%v) = %d; want %d", c.vals, got, c.want)
+		}
+	}
+}

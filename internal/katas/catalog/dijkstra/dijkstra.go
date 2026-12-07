@@ -48,8 +48,10 @@ func NetworkDelay(times [][3]int, n, src int) int {
 	return worst
 }
 
+// item is a heap entry. Provided: kept in your stub so you only write the algorithm.
 type item struct{ dist, node int }
 
+// items is a container/heap min-heap of items by dist. Provided: kept in your stub, use heap.Push / heap.Pop.
 type items []item
 
 func (h items) Len() int           { return len(h) }

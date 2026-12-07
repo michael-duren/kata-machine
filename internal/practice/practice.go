@@ -1,114 +1,422 @@
-// Package practice manages the on-disk workspace: a standalone Go module holding numbered day directories of katas.
+// Package practice manages the on-disk workspace: a standalone Go module holding the current drill's template stubs,
+// plus state.json with the focus sections, the current drill, and per-template history.
 package practice
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/michael-duren/kata-machine/internal/katas"
 )
 
 const (
-	metaFile  = "kata.json"
+	stateFile = "state.json"
 	goModFile = "go.mod"
-	goMod     = "module practice\n\ngo 1.26\n"
+	module    = "practice"
+	goMod     = "module " + module + "\n\ngo 1.26\n"
 )
 
-var dayPattern = regexp.MustCompile(`^day(\d+)$`)
+var (
+	// ErrNoDrill reports that no drill has been created yet.
+	ErrNoDrill = errors.New("no drill yet; run `kata-machine warmup` or `kata-machine drill`")
+	// ErrNoFocus reports a warm-up request without focus sections or a review.
+	ErrNoFocus = errors.New("no focus set; run `kata-machine focus <section>` or pass --target / --review")
 
-// ErrNoDays reports a workspace without any day directories yet.
-var ErrNoDays = errors.New("no practice days yet; run `kata-machine new` first")
+	resultLine = regexp.MustCompile(`^(ok|FAIL)\s+` + module + `/(\S+)`)
+)
 
-// Day is one practice session directory.
-type Day struct {
-	Number  int       `json:"-"`
-	Dir     string    `json:"-"`
-	Started time.Time `json:"started"`
-	Katas   []string  `json:"katas"`
+// Runner runs name with args in dir, streaming output to out; a non-zero exit is an *exec.ExitError.
+type Runner func(ctx context.Context, dir string, out io.Writer, name string, args ...string) error
+
+// Exec is the Runner that starts real processes.
+func Exec(ctx context.Context, dir string, out io.Writer, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
-// Create writes the next day directory under root with a stub and test per kata; hints keeps "Template:" notes.
-// It also creates root and its go.mod when missing, so `go test` works there without touching the main module.
-func Create(root string, ks []katas.Kata, hints bool, now time.Time) (Day, error) {
+// State is everything persisted between runs.
+type State struct {
+	Focus   []string           `json:"focus,omitempty"`
+	Drill   *Drill             `json:"drill,omitempty"`
+	History map[string]*Record `json:"history"`
+}
+
+// Drill is the current set of template stubs and when each one first passed.
+type Drill struct {
+	Started   time.Time            `json:"started"`
+	Templates []string             `json:"templates"`
+	Solved    map[string]time.Time `json:"solved"`
+}
+
+// Record is a template's history across drills.
+type Record struct {
+	Drilled time.Time     `json:"drilled"`
+	Solves  int           `json:"solves"`
+	Best    time.Duration `json:"best,omitempty"`
+}
+
+// Result is one template's outcome in a test run.
+type Result struct {
+	ID      string
+	Passed  bool
+	Split   time.Duration
+	Best    time.Duration
+	NewBest bool
+	Earlier bool
+}
+
+// Report is the outcome of one test run over the drill.
+type Report struct {
+	Results []Result
+	Elapsed time.Duration
+	Done    bool
+}
+
+// Workspace is an opened practice root and its state.
+type Workspace struct {
+	Root  string
+	State *State
+}
+
+// Open loads root's state; a root without state.json opens with empty state.
+func Open(root string) (*Workspace, error) {
+	w := &Workspace{Root: root, State: &State{History: map[string]*Record{}}}
+	b, err := os.ReadFile(filepath.Join(root, stateFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return w, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, w.State); err != nil {
+		return nil, fmt.Errorf("read %s: %w", filepath.Join(root, stateFile), err)
+	}
+	if w.State.History == nil {
+		w.State.History = map[string]*Record{}
+	}
+	return w, nil
+}
+
+// Save writes state.json atomically, creating root if needed.
+func (w *Workspace) Save() error {
+	if err := os.MkdirAll(w.Root, 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(w.State, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(w.Root, stateFile+".tmp")
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(w.Root, stateFile))
+}
+
+// SetFocus replaces the focus sections after checking that each one exists.
+func (w *Workspace) SetFocus(sections []string) error {
+	if err := CheckSections(sections); err != nil {
+		return err
+	}
+	w.State.Focus = slices.Clone(sections)
+	return w.Save()
+}
+
+// CheckSections reports the first name that is not a catalog section.
+func CheckSections(sections []string) error {
+	known := katas.Sections()
+	for _, s := range sections {
+		if !slices.Contains(known, s) {
+			return fmt.Errorf("unknown section %q; sections: %s", s, strings.Join(known, ", "))
+		}
+	}
+	return nil
+}
+
+// WarmupRequest says what a warm-up should cover. Targets and Review may each be a template ID, a section, or (part
+// of) a problem name such as "daily temperatures".
+type WarmupRequest struct {
+	Count   int
+	Targets []string
+	Review  string
+}
+
+// WarmupPlan is the chosen templates plus any targets or review that no template matched.
+type WarmupPlan struct {
+	Katas     []katas.Kata
+	Unmatched []string
+}
+
+// Warmup fills Count slots with templates for Targets first, then focus templates least recently drilled first, and
+// adds one extra template for Review. Unmatched names are reported in the plan, not as an error.
+func (w *Workspace) Warmup(req WarmupRequest) (WarmupPlan, error) {
+	if len(w.State.Focus) == 0 && len(req.Targets) == 0 && req.Review == "" {
+		return WarmupPlan{}, ErrNoFocus
+	}
+	var plan WarmupPlan
+	picked := func(k katas.Kata) bool {
+		return slices.ContainsFunc(plan.Katas, func(p katas.Kata) bool { return p.ID == k.ID })
+	}
+	fresh := func(ks []katas.Kata) []katas.Kata {
+		return slices.DeleteFunc(slices.Clone(ks), picked)
+	}
+	var targets [][]katas.Kata
+	for _, t := range req.Targets {
+		if ks := matches(t); len(ks) > 0 {
+			targets = append(targets, ks)
+		} else {
+			plan.Unmatched = append(plan.Unmatched, t)
+		}
+	}
+	for _, ks := range targets {
+		if len(plan.Katas) < req.Count {
+			plan.Katas = append(plan.Katas, w.leastRecent(fresh(ks), 1)...)
+		}
+	}
+	for _, ks := range targets {
+		plan.Katas = append(plan.Katas, w.leastRecent(fresh(ks), req.Count-len(plan.Katas))...)
+	}
+	var pool []katas.Kata
+	for _, s := range w.State.Focus {
+		pool = append(pool, katas.InSection(s)...)
+	}
+	plan.Katas = append(plan.Katas, w.leastRecent(fresh(pool), req.Count-len(plan.Katas))...)
+	if req.Review != "" {
+		ks := matches(req.Review)
+		if len(ks) == 0 {
+			plan.Unmatched = append(plan.Unmatched, req.Review)
+		}
+		plan.Katas = append(plan.Katas, w.leastRecent(fresh(ks), 1)...)
+	}
+	if len(plan.Katas) == 0 {
+		return plan, fmt.Errorf("no templates match %q; try `kata-machine lookup`", strings.Join(plan.Unmatched, `", "`))
+	}
+	return plan, nil
+}
+
+func matches(q string) []katas.Kata {
+	if k, ok := katas.Find(q); ok {
+		return []katas.Kata{k}
+	}
+	if ks := katas.InSection(q); len(ks) > 0 {
+		return ks
+	}
+	return katas.ForProblem(q)
+}
+
+func (w *Workspace) leastRecent(pool []katas.Kata, n int) []katas.Kata {
+	if n <= 0 {
+		return nil
+	}
+	sorted := slices.Clone(pool)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return w.drilled(sorted[i].ID).Before(w.drilled(sorted[j].ID))
+	})
+	return sorted[:min(n, len(sorted))]
+}
+
+func (w *Workspace) drilled(id string) time.Time {
+	if r, ok := w.State.History[id]; ok {
+		return r.Drilled
+	}
+	return time.Time{}
+}
+
+// Drill replaces the practice files with fresh stubs for ks and starts the clock; hints keeps "Template:" notes.
+func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 	if len(ks) == 0 {
-		return Day{}, errors.New("no katas selected")
+		return errors.New("no templates selected")
 	}
-	if err := ensureModule(root); err != nil {
-		return Day{}, err
+	if err := ensureModule(w.Root); err != nil {
+		return err
 	}
-	numbers, err := dayNumbers(root)
-	if err != nil {
-		return Day{}, err
+	for _, k := range katas.All() {
+		if err := os.RemoveAll(filepath.Join(w.Root, k.Pkg)); err != nil {
+			return err
+		}
 	}
-	n := 1
-	if len(numbers) > 0 {
-		n = numbers[len(numbers)-1] + 1
-	}
-	day := Day{Number: n, Dir: filepath.Join(root, dayName(n)), Started: now}
+	d := &Drill{Started: now, Solved: map[string]time.Time{}}
 	for _, k := range ks {
-		if err := writeKata(day.Dir, k, hints); err != nil {
-			return Day{}, err
+		if err := writeStub(w.Root, k, hints); err != nil {
+			return err
 		}
-		day.Katas = append(day.Katas, k.ID)
+		d.Templates = append(d.Templates, k.ID)
+		w.record(k.ID).Drilled = now
 	}
-	meta, err := json.MarshalIndent(day, "", "  ")
-	if err != nil {
-		return Day{}, err
-	}
-	if err := os.WriteFile(filepath.Join(day.Dir, metaFile), append(meta, '\n'), 0o644); err != nil {
-		return Day{}, err
-	}
-	return day, nil
+	w.State.Drill = d
+	return w.Save()
 }
 
-// Latest returns the highest-numbered day under root, or ErrNoDays.
-func Latest(root string) (Day, error) {
-	numbers, err := dayNumbers(root)
-	if err != nil {
-		return Day{}, err
+func (w *Workspace) record(id string) *Record {
+	r, ok := w.State.History[id]
+	if !ok {
+		r = &Record{}
+		w.State.History[id] = r
 	}
-	if len(numbers) == 0 {
-		return Day{}, ErrNoDays
-	}
-	return Load(root, numbers[len(numbers)-1])
+	return r
 }
 
-// Load reads day n under root.
-func Load(root string, n int) (Day, error) {
-	day := Day{Number: n, Dir: filepath.Join(root, dayName(n))}
-	b, err := os.ReadFile(filepath.Join(day.Dir, metaFile))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return Day{}, fmt.Errorf("day %d not found in %s", n, root)
+// RunTests runs go test for ids (default: the whole drill) and returns each template's pass/fail from the output.
+// It reads no state beyond the template list, so it is safe to call off the UI goroutine with a copy of ids.
+func (w *Workspace) RunTests(ctx context.Context, run Runner, out io.Writer, ids []string, verbose bool) (map[string]bool, error) {
+	if w.State.Drill == nil {
+		return nil, ErrNoDrill
+	}
+	if len(ids) == 0 {
+		ids = w.State.Drill.Templates
+	}
+	args := []string{"test", "-count=1"}
+	if verbose {
+		args = append(args, "-v")
+	}
+	byPkg := map[string]string{}
+	for _, id := range ids {
+		k, ok := katas.Find(id)
+		if !ok || !slices.Contains(w.State.Drill.Templates, k.ID) {
+			return nil, fmt.Errorf("template %q is not in the current drill", id)
 		}
-		return Day{}, err
+		byPkg[k.Pkg] = k.ID
+		args = append(args, "./"+k.Pkg)
 	}
-	if err := json.Unmarshal(b, &day); err != nil {
-		return Day{}, fmt.Errorf("read %s: %w", filepath.Join(day.Dir, metaFile), err)
+	var buf bytes.Buffer
+	err := run(ctx, w.Root, io.MultiWriter(out, &buf), "go", args...)
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		return nil, fmt.Errorf("run go test: %w", err)
 	}
-	return day, nil
+	passed := map[string]bool{}
+	for _, id := range byPkg {
+		passed[id] = false
+	}
+	sc := bufio.NewScanner(&buf)
+	for sc.Scan() {
+		if m := resultLine.FindStringSubmatch(sc.Text()); m != nil {
+			if id, ok := byPkg[m[2]]; ok {
+				passed[id] = m[1] == "ok"
+			}
+		}
+	}
+	return passed, nil
 }
 
-// Package returns the relative package pattern for kata id inside the day, for use with `go test` from root.
-func (d Day) Package(k katas.Kata) string {
-	return "./" + dayName(d.Number) + "/" + k.Pkg
+// Record stores a test run: each template's first pass gets a split (time since the previous first pass or the start,
+// shared by templates passing in the same run) and may set a new best.
+func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error) {
+	d := w.State.Drill
+	if d == nil {
+		return Report{}, ErrNoDrill
+	}
+	prev := d.Started
+	for _, t := range d.Solved {
+		if t.After(prev) {
+			prev = t
+		}
+	}
+	var newly []string
+	for _, id := range d.Templates {
+		if _, done := d.Solved[id]; passed[id] && !done {
+			newly = append(newly, id)
+		}
+	}
+	var split time.Duration
+	if len(newly) > 0 {
+		split = now.Sub(prev) / time.Duration(len(newly))
+	}
+	rep := Report{Elapsed: now.Sub(d.Started)}
+	for _, id := range d.Templates {
+		ran, ok := passed[id]
+		if !ok {
+			continue
+		}
+		res := Result{ID: id, Passed: ran}
+		r := w.record(id)
+		if slices.Contains(newly, id) {
+			d.Solved[id] = now
+			r.Solves++
+			res.Split = split
+			if split > 0 && (r.Best == 0 || split < r.Best) {
+				r.Best, res.NewBest = split, true
+			}
+		} else if ran {
+			res.Earlier = true
+		}
+		res.Best = r.Best
+		rep.Results = append(rep.Results, res)
+	}
+	rep.Done = len(d.Solved) == len(d.Templates)
+	return rep, w.Save()
 }
 
-// Pattern returns the relative package pattern for every kata in the day.
-func (d Day) Pattern() string {
-	return "./" + dayName(d.Number) + "/..."
+// Check runs the tests and records the outcome.
+func (w *Workspace) Check(ctx context.Context, run Runner, out io.Writer, ids []string, verbose bool, now func() time.Time) (Report, error) {
+	passed, err := w.RunTests(ctx, run, out, ids, verbose)
+	if err != nil {
+		return Report{}, err
+	}
+	return w.Record(passed, now())
 }
 
-func dayName(n int) string {
-	return "day" + strconv.Itoa(n)
+// Summary renders a report as one line per template plus a total.
+func (r Report) Summary() string {
+	var b strings.Builder
+	for _, res := range r.Results {
+		switch {
+		case !res.Passed:
+			fmt.Fprintf(&b, "✗ %s\n", res.ID)
+		case res.Earlier:
+			fmt.Fprintf(&b, "✓ %s (passed earlier)\n", res.ID)
+		case res.NewBest:
+			fmt.Fprintf(&b, "✓ %-20s %s  new best\n", res.ID, res.Split.Round(time.Second))
+		default:
+			fmt.Fprintf(&b, "✓ %-20s %s  best %s\n", res.ID, res.Split.Round(time.Second), res.Best.Round(time.Second))
+		}
+	}
+	state := "in progress"
+	if r.Done {
+		state = "all templates passed"
+	}
+	fmt.Fprintf(&b, "%s, %s total\n", state, r.Elapsed.Round(time.Second))
+	return b.String()
+}
+
+// Dir returns the directory holding k's stub.
+func (w *Workspace) Dir(k katas.Kata) string {
+	return filepath.Join(w.Root, k.Pkg)
+}
+
+func writeStub(root string, k katas.Kata, hints bool) error {
+	stub, err := k.Stub(hints)
+	if err != nil {
+		return err
+	}
+	test, err := k.Test()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(root, k.Pkg)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, k.Pkg+".go"), stub, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, k.Pkg+"_test.go"), test, 0o644)
 }
 
 func ensureModule(root string) error {
@@ -122,46 +430,4 @@ func ensureModule(root string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(goMod), 0o644)
-}
-
-func dayNumbers(root string) ([]int, error) {
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []int
-	for _, e := range entries {
-		m := dayPattern.FindStringSubmatch(e.Name())
-		if !e.IsDir() || m == nil {
-			continue
-		}
-		n, err := strconv.Atoi(m[1])
-		if err == nil {
-			out = append(out, n)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-func writeKata(dayDir string, k katas.Kata, hints bool) error {
-	stub, err := k.Stub(hints)
-	if err != nil {
-		return err
-	}
-	test, err := k.Test()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(dayDir, k.Pkg)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, k.Pkg+".go"), stub, 0o644); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, k.Pkg+"_test.go"), test, 0o644)
 }
