@@ -33,6 +33,8 @@ const (
 var (
 	// ErrNoDrill reports that no drill has been created yet.
 	ErrNoDrill = errors.New("no drill yet; run `kata-machine warmup` or `kata-machine drill`")
+	// ErrNotStarted reports a test run before the drill's clock was started.
+	ErrNotStarted = errors.New("clock not started; run `kata-machine start` when you begin")
 	// ErrNoFocus reports a warm-up request without focus sections or a review.
 	ErrNoFocus = errors.New("no focus set; run `kata-machine focus <section>` or pass --target / --review")
 
@@ -57,9 +59,9 @@ type State struct {
 	History map[string]*Record `json:"history"`
 }
 
-// Drill is the current set of template stubs and when each one first passed.
+// Drill is the current set of template stubs, when its clock started (zero until Start), and when each first passed.
 type Drill struct {
-	Started   time.Time            `json:"started"`
+	Started   time.Time            `json:"started,omitzero"`
 	Templates []string             `json:"templates"`
 	Solved    map[string]time.Time `json:"solved"`
 }
@@ -238,7 +240,7 @@ func (w *Workspace) drilled(id string) time.Time {
 	return time.Time{}
 }
 
-// Drill replaces the practice files with fresh stubs for ks and starts the clock; hints keeps "Template:" notes.
+// Drill replaces the practice files with fresh stubs for ks without starting the clock; hints keeps "Template:" notes.
 func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 	if len(ks) == 0 {
 		return errors.New("no templates selected")
@@ -251,7 +253,7 @@ func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 			return err
 		}
 	}
-	d := &Drill{Started: now, Solved: map[string]time.Time{}}
+	d := &Drill{Solved: map[string]time.Time{}}
 	for _, k := range ks {
 		if err := writeStub(w.Root, k, hints); err != nil {
 			return err
@@ -261,6 +263,19 @@ func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 	}
 	w.State.Drill = d
 	return w.Save()
+}
+
+// Start starts the drill's clock and reports whether it was already running (in which case nothing changes).
+func (w *Workspace) Start(now time.Time) (bool, error) {
+	d := w.State.Drill
+	if d == nil {
+		return false, ErrNoDrill
+	}
+	if !d.Started.IsZero() {
+		return true, nil
+	}
+	d.Started = now
+	return false, w.Save()
 }
 
 func (w *Workspace) record(id string) *Record {
@@ -277,6 +292,9 @@ func (w *Workspace) record(id string) *Record {
 func (w *Workspace) RunTests(ctx context.Context, run Runner, out io.Writer, ids []string, verbose bool) (map[string]bool, error) {
 	if w.State.Drill == nil {
 		return nil, ErrNoDrill
+	}
+	if w.State.Drill.Started.IsZero() {
+		return nil, ErrNotStarted
 	}
 	if len(ids) == 0 {
 		ids = w.State.Drill.Templates
@@ -321,6 +339,9 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 	d := w.State.Drill
 	if d == nil {
 		return Report{}, ErrNoDrill
+	}
+	if d.Started.IsZero() {
+		return Report{}, ErrNotStarted
 	}
 	prev := d.Started
 	for _, t := range d.Solved {

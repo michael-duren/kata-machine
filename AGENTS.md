@@ -38,7 +38,7 @@ Run from the module root unless noted.
 Runtime settings are loaded by `internal/config`:
 
 - `APP_CONFIG_FILE`: leave unset; standard-library settings come only from the environment
-- `APP_PRACTICE_DIR`: practice workspace root (default `practice`, relative to the working directory)
+- `APP_PRACTICE_DIR`: practice workspace root (default `$HOME/katas`; a leading `~/` expands to `$HOME`)
 
 ## Tooling
 

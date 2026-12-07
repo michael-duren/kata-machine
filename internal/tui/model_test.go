@@ -118,7 +118,15 @@ func TestPickerSelectAndDrill(t *testing.T) {
 	if m.screen != drillScreen {
 		t.Fatalf("enter did not start a drill; status %q", m.status)
 	}
-	contains(t, view(m), "drill  0s  0/2 passed", "· "+all[0].ID, "· "+all[1].ID, "clock started", "e edit+test")
+	contains(t, view(m), "drill  clock not started  0/2 passed", "· "+all[0].ID, "· "+all[1].ID, "press s or e", "s start clock")
+	m, _ = press(t, m, "t")
+	contains(t, view(m), "clock not started; press s")
+	e.now = e.now.Add(time.Minute)
+	m, _ = press(t, m, "s")
+	contains(t, view(m), "drill  0s  0/2 passed", "clock started")
+	e.now = e.now.Add(5 * time.Second)
+	m, _ = press(t, m, "s")
+	contains(t, view(m), "drill  5s")
 	if _, err := os.Stat(filepath.Join(e.root, all[0].Pkg, all[0].Pkg+".go")); err != nil {
 		t.Fatal("stub not written")
 	}
@@ -180,9 +188,13 @@ func TestDrillTestAndEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := New(t.Context(), e.deps())
+	m, cmd := press(t, m, "e")
+	if cmd == nil || m.ws.State.Drill.Started.IsZero() {
+		t.Fatal("e did not start the clock and open the editor")
+	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(Model)
-	next, cmd := m.Update(tickMsg(e.now))
+	next, cmd = m.Update(tickMsg(e.now))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("tick did not reschedule")
@@ -232,6 +244,12 @@ func TestDrillTestAndEdit(t *testing.T) {
 	m.deps.Editor = nil
 	m, _ = press(t, m, "e")
 	contains(t, view(m), "no editor configured")
+
+	m.ws.State.Drill = nil
+	m.deps.Editor = e.deps().Editor
+	if m = m.start(); m.status != practice.ErrNoDrill.Error() {
+		t.Fatalf("start without drill status = %q", m.status)
+	}
 	if _, cmd := press(t, m, "q"); cmd == nil {
 		t.Fatal("q did not quit")
 	}

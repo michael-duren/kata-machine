@@ -121,6 +121,31 @@ func warm(t *testing.T, w *Workspace, req WarmupRequest) []string {
 	return ids(plan.Katas)
 }
 
+func TestStart(t *testing.T) {
+	w := open(t)
+	if _, err := w.Start(t0); !errors.Is(err, ErrNoDrill) {
+		t.Fatalf("start without drill = %v", err)
+	}
+	if err := w.Drill(pick(t, "bits"), true, t0); err != nil {
+		t.Fatal(err)
+	}
+	if !w.State.Drill.Started.IsZero() {
+		t.Fatal("drill started the clock")
+	}
+	running, err := w.Start(t0.Add(time.Hour))
+	if err != nil || running {
+		t.Fatalf("first start = %v, %v", running, err)
+	}
+	running, err = w.Start(t0.Add(2 * time.Hour))
+	if err != nil || !running || !w.State.Drill.Started.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("second start = %v, %v, %v", running, err, w.State.Drill.Started)
+	}
+	back, err := Open(w.Root)
+	if err != nil || !back.State.Drill.Started.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("started after reopen = %v, %v", back.State.Drill.Started, err)
+	}
+}
+
 func TestFocusAndWarmup(t *testing.T) {
 	w := open(t)
 	if _, err := w.Warmup(WarmupRequest{Count: 3}); !errors.Is(err, ErrNoFocus) {
@@ -212,6 +237,9 @@ func TestCheckSplitsAndBests(t *testing.T) {
 	if err := w.Drill(pick(t, "union-find", "trie", "bits"), true, t0); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := w.Start(t0); err != nil {
+		t.Fatal(err)
+	}
 	g := &fakeGo{pass: map[string]bool{"unionfind": true}}
 	var out bytes.Buffer
 	rep, err := w.Check(t.Context(), g.run, &out, nil, true, func() time.Time { return t0.Add(3 * time.Minute) })
@@ -245,6 +273,9 @@ func TestCheckSplitsAndBests(t *testing.T) {
 	if err := w.Drill(pick(t, "union-find"), true, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := w.Start(t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	rep, err = w.Check(t.Context(), g.run, io.Discard, []string{"union-find"}, false, func() time.Time { return t0.Add(time.Hour + 5*time.Minute) })
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +294,15 @@ func TestCheckSplitsAndBests(t *testing.T) {
 func TestCheckFailuresAndErrors(t *testing.T) {
 	w := open(t)
 	if err := w.Drill(pick(t, "trie"), true, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Check(t.Context(), (&fakeGo{}).run, io.Discard, nil, false, time.Now); !errors.Is(err, ErrNotStarted) {
+		t.Fatalf("check before start = %v", err)
+	}
+	if _, err := w.Record(map[string]bool{"trie": true}, t0); !errors.Is(err, ErrNotStarted) {
+		t.Fatalf("record before start = %v", err)
+	}
+	if _, err := w.Start(t0); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := w.Check(t.Context(), (&fakeGo{}).run, io.Discard, nil, false, func() time.Time { return t0 })
@@ -323,6 +363,9 @@ func TestRealGoTest(t *testing.T) {
 	w := open(t)
 	ks := pick(t, "bits", "dijkstra")
 	if err := w.Drill(ks, true, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Start(t0); err != nil {
 		t.Fatal(err)
 	}
 	sol, err := ks[0].Solution()

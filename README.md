@@ -12,12 +12,13 @@ Set the NC150 section you are working through, then warm up with a few of its te
 first) plus one template for whatever the day's review problem is:
 
 ```sh
-go build -o ~/.local/bin/kata-machine ./cmd/cli      # once
-export APP_PRACTICE_DIR=~/Code/kata-machine/practice # so it works from any directory
+go build -o ~/.local/bin/kata-machine ./cmd/cli && go build -o ~/.local/bin/kata-machine-tui ./cmd/tui   # once
 
 kata-machine focus graphs                       # saved; several sections are fine
-kata-machine warmup -r "daily temperatures"     # 3 graph templates + monotonic-stack
+kata-machine warmup -r "daily temperatures"     # 3 graph templates + monotonic-stack, written to ~/katas
+kata-machine warmup -t "word ladder" -t "redundant connection" -r "partition equal subset sum"
 kata-machine warmup -n 2 -r sliding-window      # review can be a problem, template, or section
+kata-machine start                              # start the clock when you sit down
 kata-machine test                               # per-template split since the last pass, plus your best
 kata-machine test -v union-find                 # go test output, one template
 
@@ -27,8 +28,12 @@ kata-machine list -p                            # every template with the proble
 kata-machine solution nearest
 ```
 
-Every `warmup`/`drill` wipes the previous stubs and starts the clock. A template's split is the time from the start (or
-the previous template's first pass) to its own first pass. Best splits are saved in `practice/state.json`.
+Practice files live in `~/katas` (override with `APP_PRACTICE_DIR`), away from this source tree. Every `warmup`/`drill`
+wipes the previous stubs; the clock waits for `start` (or `--start`). `-t` names problems you are about to solve: their
+templates go first and the focus section fills the rest. A template's split is the time from the start (or the previous
+template's first pass) to its own first pass. Best splits are saved in `~/katas/state.json`.
+
+The `/warmup` Claude Code skill (`~/.claude/skills/warmup`) fills in `focus`, `-t` and `-r` from LeetGrinder.
 
 Sections: arrays-hashing, two-pointers, sliding-window, binary-search, linked-list, stack, trees, tries,
 backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerplate is never drilled: in Dijkstra the
@@ -36,19 +41,19 @@ backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerpl
 
 ## TUI
 
-`go run ./cmd/tui`. Picker: `space` select, `s` select section, `f` toggle the section as focus, `w` warm up from
-focus, `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `e` opens the stub
-in `$EDITOR` (default `nvim`) and tests it when you quit the editor, `t` tests all, `esc` back.
+`kata-machine-tui`. Picker: `space` select, `s` select section, `f` toggle the section as focus, `w` warm up from
+focus, `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `s` starts the clock, `e`
+starts it and opens the stub in `$EDITOR` (default `nvim`), testing it when you quit the editor, `t` tests all, `esc`
+back.
 
-`practice/` is its own Go module (`module practice`), so unfinished stubs never break the main module's build, tests
-or lint. It is git-ignored.
+The workspace is its own Go module (`module practice`), so `gopls` and `go test` work there on their own.
 
 ## How templates work
 
 Every template is a real, tested package under `internal/katas/catalog/<pkg>/`:
 
 - `<pkg>.go` is the reference solution; doc comments describe the task, and a `Template:` line sums up the pattern.
-- `<pkg>_test.go` tests it with `go test ./...`. The same file is copied into the practice folder.
+- `<pkg>_test.go` tests it with `go test ./...`. The same file is copied into the workspace.
 
 Stubs are generated from the reference: exported signatures and docs stay, bodies become `// TODO` plus a zero-value
 return, structs with methods are emptied, and unexported code is dropped unless its doc comment says `Provided:`.

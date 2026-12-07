@@ -10,12 +10,26 @@ func env(values map[string]string) func(string) (string, bool) {
 }
 
 func TestDefaults(t *testing.T) {
-	got, err := Load("", env(nil))
+	got, err := Load("", env(map[string]string{"HOME": "/home/me"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.PracticeDir != "practice" {
+	if got.PracticeDir != "/home/me/katas" {
 		t.Fatalf("practice dir = %q", got.PracticeDir)
+	}
+	if _, err := Load("", env(nil)); err == nil {
+		t.Fatal("no HOME and no APP_PRACTICE_DIR accepted")
+	}
+}
+
+func TestTildeExpansion(t *testing.T) {
+	got, err := Load("", env(map[string]string{"HOME": "/home/me", "APP_PRACTICE_DIR": "~/drills"}))
+	if err != nil || got.PracticeDir != "/home/me/drills" {
+		t.Fatalf("practice dir = %q, %v", got.PracticeDir, err)
+	}
+	got, err = Load("", env(map[string]string{"APP_PRACTICE_DIR": "~/drills"}))
+	if err != nil || got.PracticeDir != "~/drills" {
+		t.Fatalf("without HOME = %q, %v", got.PracticeDir, err)
 	}
 }
 

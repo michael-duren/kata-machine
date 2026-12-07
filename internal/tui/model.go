@@ -18,7 +18,7 @@ import (
 
 const (
 	pickHelp   = "j/k move  space select  s section  f focus  w warmup  enter drill  d drill view  q quit"
-	drillHelp  = "j/k move  e edit+test  t test all  esc picker  q quit"
+	drillHelp  = "j/k move  s start clock  e edit+test (starts clock)  t test all  esc picker  q quit"
 	outputRows = 6
 	warmupSize = 3
 )
@@ -192,7 +192,7 @@ func (m Model) drill(ks []katas.Kata) Model {
 	}
 	m.selected = map[string]bool{}
 	m.screen, m.dcursor, m.output = drillScreen, 0, nil
-	m.status = fmt.Sprintf("drill: %d templates in %s, clock started", len(ks), m.ws.Root)
+	m.status = fmt.Sprintf("drill: %d templates in %s; press s or e to start the clock", len(ks), m.ws.Root)
 	return m
 }
 
@@ -205,11 +205,20 @@ func (m Model) drillKey(k string) (tea.Model, tea.Cmd) {
 		m.dcursor = max(m.dcursor-1, 0)
 	case "esc":
 		m.screen = pickScreen
+	case "s":
+		m = m.start()
 	case "t":
+		if m.ws.State.Drill.Started.IsZero() {
+			m.status = "clock not started; press s"
+			return m, nil
+		}
 		return m.test(nil)
 	case "e", "enter":
 		if m.deps.Editor == nil {
 			m.status = "no editor configured"
+			return m, nil
+		}
+		if m = m.start(); m.ws.State.Drill.Started.IsZero() {
 			return m, nil
 		}
 		id := ids[m.dcursor]
@@ -218,6 +227,17 @@ func (m Model) drillKey(k string) (tea.Model, tea.Cmd) {
 		return m, tea.ExecProcess(m.deps.Editor(path), func(err error) tea.Msg { return editedMsg{id: id, err: err} })
 	}
 	return m, nil
+}
+
+func (m Model) start() Model {
+	running, err := m.ws.Start(m.deps.Now())
+	switch {
+	case err != nil:
+		m.status = err.Error()
+	case !running:
+		m.status = "clock started"
+	}
+	return m
 }
 
 func (m Model) test(ids []string) (tea.Model, tea.Cmd) {
@@ -311,7 +331,11 @@ func (m Model) pickView(b *strings.Builder) {
 
 func (m Model) drillView(b *strings.Builder) {
 	d := m.ws.State.Drill
-	fmt.Fprintf(b, "drill  %s  %d/%d passed\n\n", m.deps.Now().Sub(d.Started).Round(time.Second), len(d.Solved), len(d.Templates))
+	clock := "clock not started"
+	if !d.Started.IsZero() {
+		clock = m.deps.Now().Sub(d.Started).Round(time.Second).String()
+	}
+	fmt.Fprintf(b, "drill  %s  %d/%d passed\n\n", clock, len(d.Solved), len(d.Templates))
 	for i, id := range d.Templates {
 		cursor, mark := "  ", "·"
 		if i == m.dcursor {

@@ -136,8 +136,16 @@ func TestWarmupAndTest(t *testing.T) {
 	h.must(t, "focus", "graphs")
 	graphs := katas.InSection("graphs")
 	out := h.must(t, "warmup", "-r", "daily temperatures")
-	contains(t, out, "Drill: 4 templates", graphs[0].ID, graphs[2].ID, "monotonic-stack", "kata-machine test")
+	contains(t, out, "Drill: 4 templates", graphs[0].ID, graphs[2].ID, "monotonic-stack", "kata-machine start")
 	lacks(t, out, graphs[3].ID)
+	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNotStarted) {
+		t.Fatalf("test before start = %v", err)
+	}
+	h.now = h.now.Add(time.Hour)
+	contains(t, h.must(t, "start"), "Clock started", filepath.Join(h.root, "nextgreater", "nextgreater.go"), "kata-machine test")
+	h.now = h.now.Add(10 * time.Second)
+	contains(t, h.must(t, "start"), "Clock already running for 10s")
+	h.now = h.now.Add(-10 * time.Second)
 	if _, err := os.Stat(filepath.Join(h.root, "nextgreater", "nextgreater.go")); err != nil {
 		t.Fatal("review stub not written")
 	}
@@ -167,7 +175,7 @@ func TestWarmupAndTest(t *testing.T) {
 	contains(t, h.must(t, "warmup", "-n", "1", "-r", "zzz"), `no template for "zzz", skipped`, "Drill: 1 templates")
 	h.must(t, "focus", "--clear")
 	out = h.must(t, "warmup", "-t", "redundant connection", "-t", "word ladder", "-r", "partition equal subset sum")
-	contains(t, out, "Drill: 4 templates", "cycle-detection", "implicit-bfs", "union-find", "knapsack-01")
+	contains(t, out, "Drill: 4 templates", "cycle-detection", "implicit-bfs", "union-find", "knapsack-01", "Run `kata-machine start`")
 	if err := h.run(t, "warmup", "-t", "zzz"); err == nil {
 		t.Fatal("warmup with nothing matched accepted")
 	}
@@ -177,6 +185,9 @@ func TestDrill(t *testing.T) {
 	h := newHarness(t)
 	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNoDrill) {
 		t.Fatalf("test before drill = %v", err)
+	}
+	if err := h.run(t, "start"); !errors.Is(err, practice.ErrNoDrill) {
+		t.Fatalf("start before drill = %v", err)
 	}
 	contains(t, h.must(t, "drill", "advanced-graphs", "nearest", "dijkstra"), "Drill: 4 templates", "dijkstra", "mst", "bellman-ford", "nearest")
 	contains(t, h.must(t, "drill"), "Drill: 48 templates")
@@ -192,7 +203,8 @@ func TestDrill(t *testing.T) {
 	if strings.Contains(string(stub), "Template:") {
 		t.Fatal("--no-hints kept hints")
 	}
-	if err := h.run(t, "test", "bits"); err == nil {
+	contains(t, h.must(t, "drill", "trie", "bits", "--start"), "Drill: 2 templates", "Clock started")
+	if err := h.run(t, "test", "union-find"); err == nil {
 		t.Fatal("testing a template outside the drill accepted")
 	}
 	h.err = errors.New("go: not found")
@@ -212,7 +224,7 @@ func TestSolution(t *testing.T) {
 func TestHelpAndErrors(t *testing.T) {
 	h := newHarness(t)
 	for _, args := range [][]string{{"--help"}, {"help"}, {}} {
-		contains(t, h.must(t, args...), "warmup", "focus", "drill", "test", "lookup", "solution")
+		contains(t, h.must(t, args...), "warmup", "focus", "drill", "start", "test", "lookup", "solution")
 	}
 	for _, args := range [][]string{{"bogus"}, {"--bogus"}, {"list", "extra"}, {"warmup", "extra"}} {
 		if err := h.run(t, args...); err == nil {
@@ -225,7 +237,7 @@ func TestHelpAndErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.root, "state.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"list"}, {"focus"}, {"warmup"}, {"drill"}, {"test"}, {"lookup", "koko"}} {
+	for _, args := range [][]string{{"list"}, {"focus"}, {"warmup"}, {"drill"}, {"start"}, {"test"}, {"lookup", "koko"}} {
 		if err := h.run(t, args...); err == nil {
 			t.Errorf("%v accepted corrupt state", args)
 		}
