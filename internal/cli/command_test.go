@@ -39,6 +39,7 @@ func (h *harness) env() Env {
 		Out:  &h.out,
 		Root: h.root,
 		Now:  func() time.Time { return h.now },
+		Intn: func(int) int { return 0 },
 		Run: func(_ context.Context, _ string, out io.Writer, _ string, args ...string) error {
 			if h.err != nil {
 				return h.err
@@ -138,13 +139,15 @@ func TestWarmupAndTest(t *testing.T) {
 	graphs := katas.InSection("graphs")
 	contains(t, h.must(t, "warmup", "-r", "daily temperatures"), "Drill: 2 templates", graphs[0].ID, "monotonic-stack")
 	out := h.must(t, "warmup", "-n", "3", "-r", "daily temperatures")
-	contains(t, out, "Drill: 4 templates", graphs[1].ID, graphs[3].ID, "monotonic-stack", "kata-machine start", "GUIDE.md")
+	contains(t, out, "Drill: 4 templates", graphs[1].ID, graphs[3].ID, "monotonic-stack", "kata-machine start", "GUIDE.md",
+		"just NextGreater")
 	lacks(t, out, graphs[0].ID)
 	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNotStarted) {
 		t.Fatalf("test before start = %v", err)
 	}
 	contains(t, h.must(t, "status"), "· monotonic-stack", "clock not started")
-	contains(t, h.must(t, "status", "--json"), `"started": null`, `"passed": false`)
+	contains(t, h.must(t, "status", "--json"), `"started": null`, `"passed": false`, `"variant": "NextGreater"`)
+	contains(t, h.must(t, "status"), "· monotonic-stack:NextGreater")
 	h.now = h.now.Add(time.Hour)
 	contains(t, h.must(t, "start"), "Clock started", filepath.Join(h.root, "nextgreater", "nextgreater.go"), "kata-machine test")
 	h.now = h.now.Add(10 * time.Second)
@@ -182,7 +185,11 @@ func TestWarmupAndTest(t *testing.T) {
 	}
 	h.now = h.now.Add(6 * time.Minute)
 	contains(t, h.must(t, "test", "-v"), "ok  \tpractice/", "(passed earlier)", "2m0s  new best", "all templates passed, 10m0s total")
-	contains(t, h.must(t, "list", "-s", "graphs"), "(best 4m0s)")
+	vs, err := graphs[1].Variants()
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, h.must(t, "list", "-s", "graphs"), "(best 4m0s, "+vs[0].Name+")")
 	contains(t, h.must(t, "status"), "✓ "+graphs[1].ID, "all templates passed, 10m0s total")
 	var st statusJSON
 	if err := json.Unmarshal([]byte(h.must(t, "status", "--json")), &st); err != nil {
@@ -222,10 +229,23 @@ func TestDrill(t *testing.T) {
 	}
 	contains(t, h.must(t, "drill", "advanced-graphs", "nearest", "dijkstra"), "Drill: 4 templates", "dijkstra", "mst", "bellman-ford", "nearest")
 	contains(t, h.must(t, "drill"), "Drill: 48 templates")
+	lacks(t, h.must(t, "drill", "dp-grid"), "just ")
+	contains(t, h.must(t, "drill", "--one", "dp-grid"), "just UniquePaths")
+	stub, err := os.ReadFile(filepath.Join(h.root, "gridpaths", "gridpaths.go"))
+	if err != nil || !strings.Contains(string(stub), "func UniquePaths(") || strings.Contains(string(stub), "MinPathSum") {
+		t.Fatalf("one-variant stub = %s, %v", stub, err)
+	}
+	test, err := os.ReadFile(filepath.Join(h.root, "gridpaths", "gridpaths_test.go"))
+	if err != nil || strings.Contains(string(test), "TestMinPathSum") {
+		t.Fatalf("one-variant test = %s, %v", test, err)
+	}
+	contains(t, h.must(t, "warmup", "--full", "-r", "dp-grid"), "dp-grid")
+	lacks(t, h.out.String(), "just ")
 	if err := h.run(t, "drill", "nope"); err == nil {
 		t.Fatal("unknown template accepted")
 	}
-	stub, err := os.ReadFile(filepath.Join(h.root, "trie", "trie.go"))
+	contains(t, h.must(t, "drill"), "Drill: 48 templates")
+	stub, err = os.ReadFile(filepath.Join(h.root, "trie", "trie.go"))
 	if err != nil || !strings.Contains(string(stub), "Template:") {
 		t.Fatalf("hinted stub: %v", err)
 	}

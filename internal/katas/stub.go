@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,14 +16,14 @@ import (
 const todo = "\t// TODO: implement\n"
 
 // Stub turns reference source into a practice skeleton: exported signatures and docs stay, bodies return zero values.
-// Types with methods become empty structs and unexported code is dropped, except code documented "Provided:".
-func Stub(src []byte, hints bool) ([]byte, error) {
+// Types with methods become empty structs; unexported code goes unless documented "Provided:"; only limits top-level funcs.
+func Stub(src []byte, hints bool, only ...string) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("parse solution: %w", err)
 	}
-	s := stubber{fset: fset, src: src, receivers: receivers(f), provided: provided(f), hints: hints}
+	s := stubber{fset: fset, src: src, receivers: receivers(f), provided: provided(f), hints: hints, only: only}
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -38,7 +39,7 @@ func Stub(src []byte, hints bool) ([]byte, error) {
 	fmt.Fprintf(&out, "package %s\n\n", f.Name.Name)
 	body := s.body.String()
 	for _, spec := range f.Imports {
-		if s.usesImport(spec) {
+		if importUsed(spec, s.kept) {
 			fmt.Fprintf(&out, "import %s\n", s.text(spec.Pos(), spec.End()))
 		}
 	}
@@ -56,6 +57,7 @@ type stubber struct {
 	receivers map[string]bool
 	provided  map[string]bool
 	hints     bool
+	only      []string
 	kept      []ast.Node
 	body      strings.Builder
 }
@@ -87,6 +89,9 @@ func (s *stubber) funcDecl(d *ast.FuncDecl) {
 		return
 	}
 	if d.Recv != nil && !recvName(d.Recv).IsExported() {
+		return
+	}
+	if d.Recv == nil && len(s.only) > 0 && !slices.Contains(s.only, d.Name.Name) {
 		return
 	}
 	s.kept = append(s.kept, d.Type)
@@ -176,7 +181,7 @@ func recvName(list *ast.FieldList) *ast.Ident {
 	}
 }
 
-func (s *stubber) usesImport(spec *ast.ImportSpec) bool {
+func importUsed(spec *ast.ImportSpec, nodes []ast.Node) bool {
 	p, err := strconv.Unquote(spec.Path.Value)
 	if err != nil {
 		return false
@@ -186,7 +191,7 @@ func (s *stubber) usesImport(spec *ast.ImportSpec) bool {
 		name = spec.Name.Name
 	}
 	used := false
-	for _, n := range s.kept {
+	for _, n := range nodes {
 		ast.Inspect(n, func(node ast.Node) bool {
 			if sel, ok := node.(*ast.SelectorExpr); ok {
 				if id, ok := sel.X.(*ast.Ident); ok && id.Name == name {

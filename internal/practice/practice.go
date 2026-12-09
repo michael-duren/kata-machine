@@ -63,17 +63,18 @@ type State struct {
 	History map[string]*Record `json:"history"`
 }
 
-// Drill is the current set of template stubs, when its clock started (zero until Start), when it was paused (zero
-// while running), and when each first passed. Resume shifts Started and Solved forward by the pause.
+// Drill is the current set of template stubs (each whole, or one variant), when its clock started (zero until Start),
+// when it was paused (zero while running), and when each first passed. Resume shifts Started and Solved by the pause.
 type Drill struct {
 	Hints     bool                 `json:"hints,omitempty"`
+	Variants  map[string]string    `json:"variants,omitempty"`
 	Started   time.Time            `json:"started,omitzero"`
 	Paused    time.Time            `json:"paused,omitzero"`
 	Templates []string             `json:"templates"`
 	Solved    map[string]time.Time `json:"solved"`
 }
 
-// Record is a template's history across drills.
+// Record is a template's history across drills; a variant's solves and best are kept under "<id>:<variant>".
 type Record struct {
 	Drilled time.Time     `json:"drilled"`
 	Solves  int           `json:"solves"`
@@ -83,6 +84,7 @@ type Record struct {
 // Result is one template's outcome. Pending means not passed yet in a status view; Solved is its first pass.
 type Result struct {
 	ID      string
+	Variant string
 	Passed  bool
 	Pending bool
 	Solved  time.Time
@@ -239,8 +241,9 @@ func (w *Workspace) drilled(id string) time.Time {
 	return time.Time{}
 }
 
-// Drill replaces the practice files with fresh stubs for ks without starting the clock; hints keeps "Template:" notes.
-func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
+// Drill replaces the practice files with fresh stubs for ks without starting the clock; variants maps a template ID to
+// the variant to drill instead of the whole template, and hints keeps "Template:" notes.
+func (w *Workspace) Drill(ks []katas.Kata, variants map[string]string, hints bool, now time.Time) error {
 	if len(ks) == 0 {
 		return errors.New("no templates selected")
 	}
@@ -263,8 +266,15 @@ func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 	}
 	d := &Drill{Hints: hints, Solved: map[string]time.Time{}}
 	for _, k := range ks {
-		if err := writeStub(w.Root, k, hints); err != nil {
+		v := variants[k.ID]
+		if err := writeStub(w.Root, k, v, hints); err != nil {
 			return err
+		}
+		if v != "" {
+			if d.Variants == nil {
+				d.Variants = map[string]string{}
+			}
+			d.Variants[k.ID] = v
 		}
 		d.Templates = append(d.Templates, k.ID)
 		w.record(k.ID).Drilled = now
@@ -294,7 +304,7 @@ func (w *Workspace) Unfinished() ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		fresh, err := k.Stub(d.Hints)
+		fresh, err := k.Stub(d.Variants[id], d.Hints)
 		if err != nil {
 			return nil, err
 		}
@@ -369,6 +379,50 @@ func (d *Drill) clock(now time.Time) time.Time {
 		return d.Paused
 	}
 	return now
+}
+
+// RandomVariants picks one variant per kata that has any, using intn(n) to choose an index below n.
+func RandomVariants(ks []katas.Kata, intn func(int) int) (map[string]string, error) {
+	out := map[string]string{}
+	for _, k := range ks {
+		vs, err := k.Variants()
+		if err != nil {
+			return nil, err
+		}
+		if len(vs) > 0 {
+			out[k.ID] = vs[intn(len(vs))].Name
+		}
+	}
+	return out, nil
+}
+
+// Variant returns the variant drilled for id, or "" when the drill has id whole.
+func (d *Drill) Variant(id string) string {
+	return d.Variants[id]
+}
+
+// Best returns id's best split: the whole template's, or else its fastest variant's along with that variant's name.
+func (w *Workspace) Best(id string) (time.Duration, string) {
+	if r, ok := w.State.History[id]; ok && r.Best > 0 {
+		return r.Best, ""
+	}
+	var best time.Duration
+	var name string
+	for key, r := range w.State.History {
+		v, ok := strings.CutPrefix(key, id+":")
+		if ok && r.Best > 0 && (best == 0 || r.Best < best || (r.Best == best && v < name)) {
+			best, name = r.Best, v
+		}
+	}
+	return best, name
+}
+
+// Label is how id shows in the drill: "<id>:<variant>" for a variant, else the ID.
+func (d *Drill) Label(id string) string {
+	if v := d.Variant(id); v != "" {
+		return id + ":" + v
+	}
+	return id
 }
 
 func (w *Workspace) record(id string) *Record {
@@ -459,8 +513,8 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 		if !ok {
 			continue
 		}
-		res := Result{ID: id, Passed: ran}
-		r := w.record(id)
+		res := Result{ID: id, Variant: d.Variant(id), Passed: ran}
+		r := w.record(d.Label(id))
 		if slices.Contains(newly, id) {
 			d.Solved[id] = now
 			res.Solved = now
@@ -511,11 +565,11 @@ func (w *Workspace) Status(now time.Time) (Report, error) {
 		rep.Elapsed = d.Elapsed(now)
 	}
 	for _, id := range d.Templates {
-		res := Result{ID: id, Pending: true}
+		res := Result{ID: id, Variant: d.Variant(id), Pending: true}
 		if t, ok := d.Solved[id]; ok {
-			res = Result{ID: id, Passed: true, Solved: t, Split: split[t]}
+			res = Result{ID: id, Variant: d.Variant(id), Passed: true, Solved: t, Split: split[t]}
 		}
-		if r, ok := w.State.History[id]; ok {
+		if r, ok := w.State.History[d.Label(id)]; ok {
 			res.Best = r.Best
 			res.NewBest = res.Passed && r.Best == res.Split
 		}
@@ -537,17 +591,21 @@ func (w *Workspace) Check(ctx context.Context, run Runner, out io.Writer, ids []
 func (r Report) Summary() string {
 	var b strings.Builder
 	for _, res := range r.Results {
+		label := res.ID
+		if res.Variant != "" {
+			label += ":" + res.Variant
+		}
 		switch {
 		case res.Pending:
-			fmt.Fprintf(&b, "· %s\n", res.ID)
+			fmt.Fprintf(&b, "· %s\n", label)
 		case !res.Passed:
-			fmt.Fprintf(&b, "✗ %s\n", res.ID)
+			fmt.Fprintf(&b, "✗ %s\n", label)
 		case res.Earlier:
-			fmt.Fprintf(&b, "✓ %s (passed earlier)\n", res.ID)
+			fmt.Fprintf(&b, "✓ %s (passed earlier)\n", label)
 		case res.NewBest:
-			fmt.Fprintf(&b, "✓ %-20s %s  new best\n", res.ID, res.Split.Round(time.Second))
+			fmt.Fprintf(&b, "✓ %-20s %s  new best\n", label, res.Split.Round(time.Second))
 		default:
-			fmt.Fprintf(&b, "✓ %-20s %s  best %s\n", res.ID, res.Split.Round(time.Second), res.Best.Round(time.Second))
+			fmt.Fprintf(&b, "✓ %-20s %s  best %s\n", label, res.Split.Round(time.Second), res.Best.Round(time.Second))
 		}
 	}
 	state := "in progress"
@@ -570,12 +628,12 @@ func (w *Workspace) Dir(k katas.Kata) string {
 	return filepath.Join(w.Root, k.Pkg)
 }
 
-func writeStub(root string, k katas.Kata, hints bool) error {
-	stub, err := k.Stub(hints)
+func writeStub(root string, k katas.Kata, variant string, hints bool) error {
+	stub, err := k.Stub(variant, hints)
 	if err != nil {
 		return err
 	}
-	test, err := k.Test()
+	test, err := k.Test(variant)
 	if err != nil {
 		return err
 	}

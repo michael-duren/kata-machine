@@ -73,6 +73,8 @@ Follow `.rubric/style.md`. Sources, in precedence order after the overrides belo
   (stripped by `--no-hints`). Mark boilerplate to keep in stubs (heap types, helpers) with `Provided:` in its doc.
 - Every kata package needs a `GUIDE.md` with the sections `What it is for`, `Spot it`, `The idea`, `Steps`,
   `Example`, `Complexity`, `Pitfalls` and `In this drill` (naming every exported function); no solution code.
+- Give each exported function its own `TestX` where you can: tests that share no function become separate variants,
+  and warm-ups drill one random variant per template (`Kata.Variants`, `FilterTests`).
 - List a problem under the template that is its primary solution first; warm-ups pick one template per problem.
 - Register new kata packages in `catalog` in `internal/katas/katas.go`; `go test ./internal/katas` enforces it.
 - golangci-lint v2.13.2 cannot read Go 1.27+ export data; run lint with `GOTOOLCHAIN=go1.26.7` on newer local Go.

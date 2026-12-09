@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,12 +24,14 @@ const program = "kata-machine"
 // ErrTestsFailed reports that at least one template's tests did not pass.
 var ErrTestsFailed = errors.New("tests failed")
 
-// Env carries the outside world a command touches: output, the practice root, the clock, and process execution.
+// Env carries the outside world a command touches: output, the practice root, the clock, process execution, and
+// randomness (Intn(n) picks an index below n).
 type Env struct {
 	Out  io.Writer
 	Root string
 	Now  func() time.Time
 	Run  practice.Runner
+	Intn func(int) int
 }
 
 // Run executes the command named in args against env.
@@ -38,6 +41,9 @@ func Run(ctx context.Context, args []string, env Env) error {
 	}
 	if env.Run == nil {
 		env.Run = practice.Exec
+	}
+	if env.Intn == nil {
+		env.Intn = rand.IntN
 	}
 	root := &cobra.Command{
 		Use:   program,
@@ -159,7 +165,7 @@ func warmupCmd(env Env) *cobra.Command {
 	var opts drillOptions
 	cmd := &cobra.Command{
 		Use:   "warmup",
-		Short: "Fresh drill: one template per --target problem and per --review, topped up from focus to -n",
+		Short: "Fresh drill: one template per --target and per --review, topped up from focus to -n; one random variant each",
 		Example: "  kata-machine warmup\n" +
 			"  kata-machine warmup -r \"daily temperatures\"\n" +
 			"  kata-machine warmup -t \"redundant connection\" -t \"word ladder\" -r \"partition equal subset sum\"",
@@ -187,6 +193,7 @@ func warmupCmd(env Env) *cobra.Command {
 		},
 	}
 	opts.flags(cmd)
+	cmd.Flags().BoolVar(&opts.full, "full", false, "drill every function of each template instead of one random variant")
 	cmd.Flags().IntVarP(&req.Count, "count", "n", 1, "minimum templates besides reviews; focus fills what targets leave")
 	cmd.Flags().StringArrayVarP(&req.Targets, "target", "t", nil, "a problem you will solve today (repeatable): one template each")
 	cmd.Flags().StringArrayVarP(&req.Reviews, "review", "r", nil, "a review problem, template, or section (repeatable): one template each")
@@ -195,11 +202,13 @@ func warmupCmd(env Env) *cobra.Command {
 
 func drillCmd(env Env) *cobra.Command {
 	var opts drillOptions
+	var one bool
 	cmd := &cobra.Command{
 		Use:   "drill [template|section...]",
 		Short: "Fresh drill of specific templates or whole sections (everything if none)",
 		Example: "  kata-machine drill graphs\n" +
-			"  kata-machine drill union-find dijkstra nearest",
+			"  kata-machine drill union-find dijkstra nearest\n" +
+			"  kata-machine drill --one dp-grid",
 		RunE: func(_ *cobra.Command, args []string) error {
 			ks, err := selectKatas(args)
 			if err != nil {
@@ -209,10 +218,12 @@ func drillCmd(env Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			opts.full = !one
 			return drill(env, w, ks, opts)
 		},
 	}
 	opts.flags(cmd)
+	cmd.Flags().BoolVar(&one, "one", false, "drill one random variant of each template instead of every function")
 	return cmd
 }
 
@@ -307,6 +318,7 @@ type statusJSON struct {
 
 type templateStatus struct {
 	ID           string     `json:"id"`
+	Variant      string     `json:"variant,omitempty"`
 	Title        string     `json:"title"`
 	Passed       bool       `json:"passed"`
 	PassedAt     *time.Time `json:"passedAt,omitempty"`
@@ -351,7 +363,7 @@ func toJSON(rep practice.Report) statusJSON {
 	}
 	for _, r := range rep.Results {
 		k, _ := katas.Find(r.ID)
-		ts := templateStatus{ID: r.ID, Title: k.Title, Passed: r.Passed, SplitSeconds: int(r.Split.Seconds()),
+		ts := templateStatus{ID: r.ID, Variant: r.Variant, Title: k.Title, Passed: r.Passed, SplitSeconds: int(r.Split.Seconds()),
 			BestSeconds: int(r.Best.Seconds()), NewBest: r.NewBest}
 		if r.Passed {
 			ts.PassedAt = &r.Solved
@@ -438,6 +450,7 @@ type drillOptions struct {
 	noHints bool
 	start   bool
 	force   bool
+	full    bool
 }
 
 func (o *drillOptions) flags(cmd *cobra.Command) {
@@ -454,13 +467,22 @@ func drill(env Env, w *practice.Workspace, ks []katas.Kata, opts drillOptions) e
 	case err != nil && !errors.Is(err, practice.ErrUnfinished):
 		return err
 	}
-	if err := w.Drill(ks, !opts.noHints, env.Now()); err != nil {
+	var variants map[string]string
+	if !opts.full {
+		if variants, err = practice.RandomVariants(ks, env.Intn); err != nil {
+			return err
+		}
+	}
+	if err := w.Drill(ks, variants, !opts.noHints, env.Now()); err != nil {
 		return err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Drill: %d templates in %s\n", len(ks), w.Root)
 	for _, k := range ks {
 		b.WriteString(line(w, k))
+		if v := variants[k.ID]; v != "" {
+			fmt.Fprintf(&b, "      just %s\n", v)
+		}
 	}
 	if err := write(env, b.String()); err != nil {
 		return err
@@ -477,8 +499,11 @@ func drill(env Env, w *practice.Workspace, ks []katas.Kata, opts drillOptions) e
 
 func line(w *practice.Workspace, k katas.Kata) string {
 	s := fmt.Sprintf("  %-18s %s", k.ID, k.Title)
-	if r, ok := w.State.History[k.ID]; ok && r.Best > 0 {
-		s += fmt.Sprintf("  (best %s)", r.Best.Round(time.Second))
+	switch best, v := w.Best(k.ID); {
+	case best > 0 && v != "":
+		s += fmt.Sprintf("  (best %s, %s)", best.Round(time.Second), v)
+	case best > 0:
+		s += fmt.Sprintf("  (best %s)", best.Round(time.Second))
 	}
 	return s + "\n"
 }

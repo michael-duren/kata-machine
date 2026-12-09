@@ -2,6 +2,7 @@ package katas
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -145,7 +146,7 @@ func TestForProblem(t *testing.T) {
 
 func TestStubShape(t *testing.T) {
 	k, _ := Find("union-find")
-	stub, err := k.Stub(true)
+	stub, err := k.Stub("", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +165,7 @@ func TestStubShape(t *testing.T) {
 
 func TestDijkstraStubProvidesHeap(t *testing.T) {
 	k, _ := Find("dijkstra")
-	stub, err := k.Stub(true)
+	stub, err := k.Stub("", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +178,7 @@ func TestDijkstraStubProvidesHeap(t *testing.T) {
 
 func TestStubKeepsPlainTypesAndConstants(t *testing.T) {
 	k, _ := Find("bellman-ford")
-	stub, err := k.Stub(true)
+	stub, err := k.Stub("", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestStubKeepsPlainTypesAndConstants(t *testing.T) {
 		t.Errorf("stub lost exported constant:\n%s", stub)
 	}
 	k, _ = Find("reverse-list")
-	stub, err = k.Stub(true)
+	stub, err = k.Stub("", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,24 +309,36 @@ func TestStubsCompileAgainstTests(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module stubcheck\n\ngo 1.26\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for i, k := range All() {
-		stub, err := k.Stub(i%2 == 0)
-		if err != nil {
-			t.Fatalf("%s: %v", k.ID, err)
-		}
-		test, err := k.Test()
-		if err != nil {
-			t.Fatal(err)
-		}
-		pkgDir := filepath.Join(dir, k.Pkg)
+	write := func(pkgDir, name string, stub, test []byte) {
 		if err := os.MkdirAll(pkgDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(pkgDir, k.Pkg+".go"), stub, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(pkgDir, name+".go"), stub, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(pkgDir, k.Pkg+"_test.go"), test, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(pkgDir, name+"_test.go"), test, 0o644); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for i, k := range All() {
+		vs, err := k.Variants()
+		if err != nil {
+			t.Fatalf("%s: %v", k.ID, err)
+		}
+		names := []string{""}
+		for _, v := range vs {
+			names = append(names, v.Name)
+		}
+		for j, name := range names {
+			stub, err := k.Stub(name, (i+j)%2 == 0)
+			if err != nil {
+				t.Fatalf("%s %s: %v", k.ID, name, err)
+			}
+			test, err := k.Test(name)
+			if err != nil {
+				t.Fatalf("%s %s: %v", k.ID, name, err)
+			}
+			write(filepath.Join(dir, k.Pkg, fmt.Sprintf("v%d", j)), k.Pkg, stub, test)
 		}
 	}
 	cmd := exec.Command(goTool, "vet", "./...")
@@ -334,5 +347,116 @@ func TestStubsCompileAgainstTests(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("stubs do not compile with their tests: %v\n%s", err, out.String())
+	}
+}
+
+func TestVariants(t *testing.T) {
+	k, _ := Find("dp-grid")
+	vs, err := k.Variants()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, v := range vs {
+		names = append(names, v.Name)
+	}
+	if want := []string{"UniquePaths", "MinPathSum", "UniquePathsWithObstacles", "MaximalSquare"}; !slices.Equal(names, want) {
+		t.Fatalf("dp-grid variants = %v; want %v", names, want)
+	}
+	for id, want := range map[string][]string{"bounds": {"LowerBound", "UpperBound"}, "graph-dfs": {"Recursive", "Iterative"}} {
+		k, _ := Find(id)
+		vs, err := k.Variants()
+		if err != nil || len(vs) < 2 || !slices.Equal(vs[0].Funcs, want) {
+			t.Errorf("%s first variant = %+v, %v; want funcs %v", id, vs, err, want)
+		}
+	}
+	for _, id := range []string{"trie", "union-find", "lis", "monotonic-deque"} {
+		k, _ := Find(id)
+		if vs, err := k.Variants(); err != nil || vs != nil {
+			t.Errorf("%s variants = %+v, %v; want none", id, vs, err)
+		}
+	}
+	if v, err := k.Variant("minpathsum"); err != nil || v.Name != "MinPathSum" {
+		t.Errorf("Variant(minpathsum) = %+v, %v", v, err)
+	}
+	if _, err := k.Variant("nope"); err == nil || !strings.Contains(err.Error(), "MaximalSquare") {
+		t.Errorf("unknown variant error = %v", err)
+	}
+	trie, _ := Find("trie")
+	if _, err := trie.Variant("x"); err == nil || !strings.Contains(err.Error(), "no variants") {
+		t.Errorf("variant of trie = %v", err)
+	}
+}
+
+func TestVariantStubAndTest(t *testing.T) {
+	k, _ := Find("dp-grid")
+	stub, err := k.Stub("MinPathSum", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stub), "func MinPathSum(") || strings.Contains(string(stub), "UniquePaths") {
+		t.Errorf("variant stub:\n%s", stub)
+	}
+	test, err := k.Test("MinPathSum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(test), "func TestMinPathSum(") || strings.Contains(string(test), "TestMaximalSquare") {
+		t.Errorf("variant test:\n%s", test)
+	}
+	if _, err := k.Stub("nope", true); err == nil {
+		t.Error("unknown variant stub accepted")
+	}
+	if _, err := k.Test("nope"); err == nil {
+		t.Error("unknown variant test accepted")
+	}
+}
+
+func TestFilterTestsDropsUnusedHelpersAndImports(t *testing.T) {
+	src := []byte(`package f
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+const null = -1
+
+// helper builds input.
+func helper() []int { return []int{null} }
+
+func TestA(t *testing.T) {
+	if !slices.Equal(helper(), []int{-1}) {
+		t.Fatal("a")
+	}
+}
+
+func TestB(t *testing.T) {
+	if strings.ToUpper("b") != "B" {
+		t.Fatal("b")
+	}
+}
+`)
+	got, err := FilterTests(src, []string{"TestB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"TestA", "helper", "null", "slices"} {
+		if strings.Contains(string(got), banned) {
+			t.Errorf("filtered test kept %q:\n%s", banned, got)
+		}
+	}
+	got, err = FilterTests(src, []string{"TestA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"// helper builds input.", "const null = -1", `"slices"`} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("filtered test missing %q:\n%s", want, got)
+		}
+	}
+	if _, err := FilterTests([]byte("nope"), nil); err == nil {
+		t.Error("invalid source accepted")
 	}
 }

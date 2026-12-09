@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os/exec"
 	"slices"
 	"strings"
@@ -24,12 +25,13 @@ const (
 	warmupSize = 2
 )
 
-// Deps are the outside-world hooks the model needs.
+// Deps are the outside-world hooks the model needs; Intn(n) picks a warm-up variant index below n.
 type Deps struct {
 	Root   string
 	Run    practice.Runner
 	Now    func() time.Time
 	Editor func(path string) *exec.Cmd
+	Intn   func(int) int
 }
 
 type screen int
@@ -67,6 +69,7 @@ type Model struct {
 	testing  bool
 	guide    string
 	pending  []katas.Kata
+	one      bool
 	width    int
 }
 
@@ -77,6 +80,9 @@ func New(ctx context.Context, deps Deps) Model {
 	}
 	if deps.Run == nil {
 		deps.Run = practice.Exec
+	}
+	if deps.Intn == nil {
+		deps.Intn = rand.IntN
 	}
 	m := Model{ctx: ctx, deps: deps, all: katas.All(), selected: map[string]bool{}}
 	ws, err := practice.Open(deps.Root)
@@ -175,7 +181,7 @@ func (m Model) pickKey(k string) (tea.Model, tea.Cmd) {
 			m.status = err.Error()
 			return m, nil
 		}
-		return m.drill(plan.Katas), nil
+		return m.drill(plan.Katas, true), nil
 	case "enter":
 		var ks []katas.Kata
 		for _, k := range m.all {
@@ -186,7 +192,7 @@ func (m Model) pickKey(k string) (tea.Model, tea.Cmd) {
 		if len(ks) == 0 {
 			ks = []katas.Kata{cur}
 		}
-		return m.drill(ks), nil
+		return m.drill(ks, false), nil
 	case "d":
 		if m.ws.State.Drill == nil {
 			m.status = practice.ErrNoDrill.Error()
@@ -197,7 +203,8 @@ func (m Model) pickKey(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) drill(ks []katas.Kata) Model {
+func (m Model) drill(ks []katas.Kata, one bool) Model {
+	m.one = one
 	if edited, err := m.ws.Unfinished(); err != nil {
 		if errors.Is(err, practice.ErrUnfinished) {
 			m.pending = ks
@@ -212,7 +219,15 @@ func (m Model) drill(ks []katas.Kata) Model {
 }
 
 func (m Model) replace(ks []katas.Kata) Model {
-	if err := m.ws.Drill(ks, true, m.deps.Now()); err != nil {
+	var variants map[string]string
+	if m.one {
+		var err error
+		if variants, err = practice.RandomVariants(ks, m.deps.Intn); err != nil {
+			m.status = err.Error()
+			return m
+		}
+	}
+	if err := m.ws.Drill(ks, variants, true, m.deps.Now()); err != nil {
 		m.status = err.Error()
 		return m
 	}
@@ -410,7 +425,11 @@ func (m Model) drillView(b *strings.Builder) {
 			mark = "✓"
 		}
 		k, _ := katas.Find(id)
-		fmt.Fprintf(b, "%s%s %-18s %s%s\n", cursor, mark, id, k.Title, best(m.ws, id))
+		title := k.Title
+		if v := d.Variant(id); v != "" {
+			title = "just " + v
+		}
+		fmt.Fprintf(b, "%s%s %-18s %s%s\n", cursor, mark, id, title, best(m.ws, d.Label(id)))
 	}
 	if m.guide != "" {
 		b.WriteString("\n" + m.guide)

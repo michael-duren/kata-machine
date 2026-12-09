@@ -82,7 +82,7 @@ func (f *fakeGo) run(_ context.Context, _ string, out io.Writer, name string, ar
 
 func TestDrillWritesFreshStubs(t *testing.T) {
 	w := open(t)
-	if err := w.Drill(pick(t, "union-find", "dijkstra"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "union-find", "dijkstra"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"go.mod", "state.json", "unionfind/unionfind.go", "unionfind/unionfind_test.go", "unionfind/GUIDE.md", "dijkstra/dijkstra.go"} {
@@ -90,7 +90,7 @@ func TestDrillWritesFreshStubs(t *testing.T) {
 			t.Errorf("missing %s", f)
 		}
 	}
-	if err := w.Drill(pick(t, "trie"), false, t0.Add(time.Hour)); err != nil {
+	if err := w.Drill(pick(t, "trie"), nil, false, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "unionfind")); !errors.Is(err, os.ErrNotExist) {
@@ -110,7 +110,7 @@ func TestDrillWritesFreshStubs(t *testing.T) {
 	if !slices.Equal(back.State.Drill.Templates, []string{"trie"}) || !back.State.History["union-find"].Drilled.Equal(t0) {
 		t.Fatalf("state after reopen = %+v", back.State.Drill)
 	}
-	if err := w.Drill(nil, true, t0); err == nil {
+	if err := w.Drill(nil, nil, true, t0); err == nil {
 		t.Fatal("empty drill accepted")
 	}
 }
@@ -129,7 +129,7 @@ func TestUnfinished(t *testing.T) {
 	if got, err := w.Unfinished(); got != nil || err != nil {
 		t.Fatalf("no drill = %v, %v", got, err)
 	}
-	if err := w.Drill(pick(t, "union-find", "trie", "bits"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "union-find", "trie", "bits"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := w.Unfinished(); got != nil || err != nil {
@@ -159,7 +159,7 @@ func TestUnfinished(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.Root, "wordladder", "wordladder.go"), []byte("package wordladder\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Drill(pick(t, "nearest"), false, t0); err != nil {
+	if err := w.Drill(pick(t, "nearest"), nil, false, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "wordladder", "wordladder.go")); err != nil {
@@ -181,7 +181,7 @@ func TestStart(t *testing.T) {
 	if _, err := w.Start(t0); !errors.Is(err, ErrNoDrill) {
 		t.Fatalf("start without drill = %v", err)
 	}
-	if err := w.Drill(pick(t, "bits"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "bits"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if !w.State.Drill.Started.IsZero() {
@@ -217,7 +217,7 @@ func TestFocusAndWarmup(t *testing.T) {
 	if !slices.Equal(got, graphs[:3]) {
 		t.Fatalf("first warmup = %v; want %v", got, graphs[:3])
 	}
-	if err := w.Drill(pick(t, got...), true, t0); err != nil {
+	if err := w.Drill(pick(t, got...), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	want := append(slices.Clone(graphs[3:6]), "monotonic-stack")
@@ -268,10 +268,10 @@ func TestWarmupTargets(t *testing.T) {
 	if !slices.Equal(plan.Unmatched, []string{"Alien Dictionary Of Doom"}) {
 		t.Fatalf("unmatched = %v", plan.Unmatched)
 	}
-	if err := w.Drill(plan.Katas, true, t0); err != nil {
+	if err := w.Drill(plan.Katas, nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Drill(pick(t, "topo-sort"), true, t0.Add(time.Hour)); err != nil {
+	if err := w.Drill(pick(t, "topo-sort"), nil, true, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := warm(t, w, WarmupRequest{Count: 1, Targets: []string{"Course Schedule II"}, Reviews: []string{"daily temperatures"}}); !slices.Equal(got, []string{"cycle-detection", "monotonic-stack"}) {
@@ -293,7 +293,7 @@ func TestStatus(t *testing.T) {
 	if _, err := w.Status(t0); !errors.Is(err, ErrNoDrill) {
 		t.Fatalf("status without drill = %v", err)
 	}
-	if err := w.Drill(pick(t, "union-find", "trie", "bits"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "union-find", "trie", "bits"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := w.Status(t0)
@@ -332,7 +332,7 @@ func TestStatus(t *testing.T) {
 
 func TestCheckFailuresAndErrors(t *testing.T) {
 	w := open(t)
-	if err := w.Drill(pick(t, "trie"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "trie"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Check(t.Context(), (&fakeGo{}).run, io.Discard, nil, false, time.Now); !errors.Is(err, ErrNotStarted) {
@@ -373,7 +373,7 @@ func TestOpenErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &Workspace{Root: file, State: &State{History: map[string]*Record{}}}
-	if err := w.Drill(pick(t, "bits"), true, t0); err == nil {
+	if err := w.Drill(pick(t, "bits"), nil, true, t0); err == nil {
 		t.Fatal("drill under a regular file accepted")
 	}
 }
@@ -401,7 +401,7 @@ func TestRealGoTest(t *testing.T) {
 	}
 	w := open(t)
 	ks := pick(t, "bits", "dijkstra")
-	if err := w.Drill(ks, true, t0); err != nil {
+	if err := w.Drill(ks, nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Start(t0); err != nil {
@@ -432,7 +432,7 @@ func TestPauseResume(t *testing.T) {
 	if _, err := w.Resume(t0); !errors.Is(err, ErrNoDrill) {
 		t.Fatalf("resume without drill = %v", err)
 	}
-	if err := w.Drill(pick(t, "union-find", "trie"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "union-find", "trie"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Pause(t0); !errors.Is(err, ErrNotStarted) {
@@ -487,7 +487,7 @@ func TestPauseResume(t *testing.T) {
 
 func TestRecordWhilePaused(t *testing.T) {
 	w := open(t)
-	if err := w.Drill(pick(t, "bits"), true, t0); err != nil {
+	if err := w.Drill(pick(t, "bits"), nil, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Start(t0); err != nil {
@@ -499,5 +499,68 @@ func TestRecordWhilePaused(t *testing.T) {
 	rep, err := w.Record(map[string]bool{"bits": true}, t0.Add(time.Hour))
 	if err != nil || rep.Elapsed != 3*time.Minute || rep.Results[0].Split != 3*time.Minute || !rep.Paused {
 		t.Fatalf("record while paused = %+v, %v", rep, err)
+	}
+}
+
+func TestVariantDrill(t *testing.T) {
+	ks := pick(t, "dp-grid", "trie")
+	variants, err := RandomVariants(ks, func(n int) int { return n - 1 })
+	if err != nil || len(variants) != 1 || variants["dp-grid"] != "MaximalSquare" {
+		t.Fatalf("RandomVariants = %v, %v", variants, err)
+	}
+	w := open(t)
+	if err := w.Drill(ks, variants, true, t0); err != nil {
+		t.Fatal(err)
+	}
+	d := w.State.Drill
+	if d.Variant("dp-grid") != "MaximalSquare" || d.Variant("trie") != "" || d.Label("dp-grid") != "dp-grid:MaximalSquare" || d.Label("trie") != "trie" {
+		t.Fatalf("drill variants = %v", d.Variants)
+	}
+	stub, err := os.ReadFile(filepath.Join(w.Root, "gridpaths", "gridpaths.go"))
+	if err != nil || !strings.Contains(string(stub), "func MaximalSquare(") || strings.Contains(string(stub), "UniquePaths") {
+		t.Fatalf("variant stub = %s, %v", stub, err)
+	}
+	if edited, err := w.Unfinished(); err != nil || edited != nil {
+		t.Fatalf("fresh variant stub counted as edited: %v, %v", edited, err)
+	}
+	if err := w.Drill(pick(t, "dp-grid"), map[string]string{"dp-grid": "nope"}, true, t0); err == nil {
+		t.Fatal("unknown variant accepted")
+	}
+	if err := w.Drill(ks, variants, true, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Start(t0); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := w.Record(map[string]bool{"dp-grid": true, "trie": false}, t0.Add(4*time.Minute))
+	if err != nil || rep.Results[0].Variant != "MaximalSquare" || !rep.Results[0].NewBest {
+		t.Fatalf("variant record = %+v, %v", rep, err)
+	}
+	if r := w.State.History["dp-grid:MaximalSquare"]; r == nil || r.Best != 4*time.Minute || r.Solves != 1 {
+		t.Fatalf("variant history = %+v", r)
+	}
+	if r := w.State.History["dp-grid"]; r.Best != 0 || r.Drilled.IsZero() {
+		t.Fatalf("whole-template history = %+v", r)
+	}
+	if got := rep.Summary(); !strings.Contains(got, "dp-grid:MaximalSquare") || !strings.Contains(got, "✗ trie") {
+		t.Fatalf("variant summary = %s", got)
+	}
+	rep, err = w.Status(t0.Add(5 * time.Minute))
+	if err != nil || rep.Results[0].Variant != "MaximalSquare" || rep.Results[0].Best != 4*time.Minute || !rep.Results[0].NewBest || rep.Results[1].Variant != "" {
+		t.Fatalf("variant status = %+v, %v", rep, err)
+	}
+	if best, v := w.Best("dp-grid"); best != 4*time.Minute || v != "MaximalSquare" {
+		t.Fatalf("Best = %v, %q", best, v)
+	}
+	w.State.History["dp-grid:MinPathSum"] = &Record{Best: 2 * time.Minute}
+	if best, v := w.Best("dp-grid"); best != 2*time.Minute || v != "MinPathSum" {
+		t.Fatalf("Best with two variants = %v, %q", best, v)
+	}
+	w.State.History["dp-grid"].Best = 10 * time.Minute
+	if best, v := w.Best("dp-grid"); best != 10*time.Minute || v != "" {
+		t.Fatalf("Best with a whole-template best = %v, %q", best, v)
+	}
+	if best, v := w.Best("trie"); best != 0 || v != "" {
+		t.Fatalf("Best without one = %v, %q", best, v)
 	}
 }

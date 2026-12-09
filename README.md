@@ -18,6 +18,7 @@ kata-machine focus graphs                       # saved; several sections are fi
 kata-machine warmup -t "redundant connection" -r "partition equal subset sum"   # one template per problem today
 kata-machine warmup -r "daily temperatures"     # no target: 1 focus template + monotonic-stack
 kata-machine warmup -n 2 -r sliding-window      # -n tops up from focus; a review can be a problem, template or section
+kata-machine warmup --full -r dp-grid           # every function of the template instead of one variant
 kata-machine explain union-find                 # what it is for, how to spot it, steps, example, pitfalls
 kata-machine start                              # start the clock when you sit down
 kata-machine pause                              # stop the clock for a break; the pause never counts
@@ -27,6 +28,7 @@ kata-machine status [--json]                    # where the drill stands, withou
 kata-machine test -v union-find                 # go test output, one template
 
 kata-machine drill graphs nearest dijkstra      # any templates or whole sections; no args = everything
+kata-machine drill --one dp-grid                # one random variant, like warmup
 kata-machine lookup course schedule             # which templates a problem is built on
 kata-machine list -p                            # every template with the problems it covers
 kata-machine solution nearest
@@ -35,7 +37,11 @@ kata-machine solution nearest
 Practice files live in `~/katas` (override with `APP_PRACTICE_DIR`), away from this source tree. Every `warmup`/`drill`
 wipes the previous stubs; the clock waits for `start` (or `--start`). Each `-t` (a problem you will solve today) and
 each `-r` (a review) gets exactly one template, least recently drilled first; the focus section only fills up to `-n`
-(default 1). If the current drill has edited stubs that have not passed yet, `warmup`/`drill` refuse to replace it
+(default 1). A warm-up stub holds one random variant of its template (e.g. just `MinPathSum` from dp-grid, with only
+its tests), so each template is one problem; `--full` keeps every function, and `drill` is full unless you pass `--one`.
+A variant is a group of exported functions that some tests share; templates whose tests all share one type or
+function (trie, union-find, lis, ...) are always drilled whole. Variant bests are kept apart from whole-template bests.
+If the current drill has edited stubs that have not passed yet, `warmup`/`drill` refuse to replace it
 unless you pass `--force`. Every stub folder also gets a `GUIDE.md` explaining the template (skipped with `--no-hints`). A template's split is the time from the start (or the previous
 template's first pass) to its own first pass, minus any time spent paused. Best splits are saved in `~/katas/state.json`.
 
@@ -49,7 +55,7 @@ backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerpl
 ## TUI
 
 `kata-machine-tui`. Picker: `space` select, `s` select section, `f` toggle the section as focus, `w` warm up from
-focus, `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `?` shows the guide, `s` starts the clock, `p` pauses or resumes it, `e`
+focus (one variant per template), `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `?` shows the guide, `s` starts the clock, `p` pauses or resumes it, `e`
 starts it and opens the stub in `$EDITOR` (default `nvim`), testing it when you quit the editor, `t` tests all, `esc`
 back.
 

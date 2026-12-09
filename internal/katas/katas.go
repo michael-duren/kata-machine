@@ -89,18 +89,34 @@ func (k Kata) Guide() ([]byte, error) {
 	return k.read(guideFile)
 }
 
-// Test returns the test file source shared by the reference and the practice stub.
-func (k Kata) Test() ([]byte, error) {
-	return k.read(k.Pkg + "_test.go")
+// Test returns the test file source shared by the reference and the practice stub; a variant keeps only its tests.
+func (k Kata) Test(variant string) ([]byte, error) {
+	src, err := k.read(k.Pkg + "_test.go")
+	if err != nil || variant == "" {
+		return src, err
+	}
+	v, err := k.Variant(variant)
+	if err != nil {
+		return nil, err
+	}
+	return FilterTests(src, v.Tests)
 }
 
-// Stub returns the practice skeleton generated from the reference implementation; hints keeps "Template:" notes.
-func (k Kata) Stub(hints bool) ([]byte, error) {
+// Stub returns the practice skeleton generated from the reference implementation, limited to variant's functions
+// unless variant is empty; hints keeps "Template:" notes.
+func (k Kata) Stub(variant string, hints bool) ([]byte, error) {
 	src, err := k.Solution()
 	if err != nil {
 		return nil, err
 	}
-	return Stub(src, hints)
+	if variant == "" {
+		return Stub(src, hints)
+	}
+	v, err := k.Variant(variant)
+	if err != nil {
+		return nil, err
+	}
+	return Stub(src, hints, v.Funcs...)
 }
 
 func (k Kata) read(name string) ([]byte, error) {

@@ -35,6 +35,7 @@ func (e *env) deps() Deps {
 	return Deps{
 		Root: e.root,
 		Now:  func() time.Time { return e.now },
+		Intn: func(n int) int { return n - 1 },
 		Run: func(_ context.Context, _ string, out io.Writer, _ string, args ...string) error {
 			e.runs = append(e.runs, args)
 			if e.fail != nil {
@@ -119,6 +120,9 @@ func TestPickerSelectAndDrill(t *testing.T) {
 		t.Fatalf("enter did not start a drill; status %q", m.status)
 	}
 	contains(t, view(m), "drill  clock not started  0/2 passed", "· "+all[0].ID, "· "+all[1].ID, "press s or e", "s start clock")
+	if m.ws.State.Drill.Variants != nil {
+		t.Fatalf("picker drill used variants: %v", m.ws.State.Drill.Variants)
+	}
 	m, _ = press(t, m, "t")
 	contains(t, view(m), "clock not started; press s")
 	e.now = e.now.Add(time.Minute)
@@ -174,6 +178,14 @@ func TestSectionSelectAndFocusWarmup(t *testing.T) {
 	if got := len(m.ws.State.Drill.Templates); got != min(warmupSize, len(katas.InSection(first))) {
 		t.Fatalf("warmup drilled %d templates", got)
 	}
+	vs, err := katas.InSection(first)[0].Variants()
+	if err != nil || len(vs) == 0 {
+		t.Fatalf("first template has no variants: %v", err)
+	}
+	contains(t, view(m), "just "+vs[len(vs)-1].Name)
+	if got := m.ws.State.Drill.Variant(katas.InSection(first)[0].ID); got != vs[len(vs)-1].Name {
+		t.Fatalf("warmup variant = %q", got)
+	}
 	m, _ = press(t, m, "esc", "f")
 	if len(m.ws.State.Focus) != 0 {
 		t.Fatalf("f did not toggle focus off: %v", m.ws.State.Focus)
@@ -192,7 +204,7 @@ func TestDrillTestAndEdit(t *testing.T) {
 	}
 	uf, _ := katas.Find("union-find")
 	tr, _ := katas.Find("trie")
-	if err := ws.Drill([]katas.Kata{uf, tr}, true, e.now); err != nil {
+	if err := ws.Drill([]katas.Kata{uf, tr}, nil, true, e.now); err != nil {
 		t.Fatal(err)
 	}
 	m := New(t.Context(), e.deps())
