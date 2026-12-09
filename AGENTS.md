@@ -71,5 +71,8 @@ Follow `.rubric/style.md`. Sources, in precedence order after the overrides belo
 - A kata's test file must use only the exported API (plus `Provided:` code): it is copied next to the generated stub.
 - Doc comments are the task statement; keep the pattern hint on a line or sentence starting with `Template:`
   (stripped by `--no-hints`). Mark boilerplate to keep in stubs (heap types, helpers) with `Provided:` in its doc.
+- Every kata package needs a `GUIDE.md` with the sections `What it is for`, `Spot it`, `The idea`, `Steps`,
+  `Example`, `Complexity`, `Pitfalls` and `In this drill` (naming every exported function); no solution code.
+- List a problem under the template that is its primary solution first; warm-ups pick one template per problem.
 - Register new kata packages in `catalog` in `internal/katas/katas.go`; `go test ./internal/katas` enforces it.
 - golangci-lint v2.13.2 cannot read Go 1.27+ export data; run lint with `GOTOOLCHAIN=go1.26.7` on newer local Go.

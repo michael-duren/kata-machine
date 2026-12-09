@@ -131,8 +131,16 @@ func TestPickerSelectAndDrill(t *testing.T) {
 		t.Fatal("stub not written")
 	}
 
-	m, _ = press(t, m, "esc")
-	m, _ = press(t, m, "enter")
+	if err := os.WriteFile(filepath.Join(e.root, all[0].Pkg, all[0].Pkg+".go"), []byte("package x // mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = press(t, m, "esc", "enter")
+	contains(t, view(m), "unfinished work in", "press y")
+	m, _ = press(t, m, "n")
+	if len(m.ws.State.Drill.Templates) != 2 || m.status != "kept the current drill" {
+		t.Fatalf("n should keep the drill: %v %q", m.ws.State.Drill.Templates, m.status)
+	}
+	m, _ = press(t, m, "enter", "y")
 	if got := m.ws.State.Drill.Templates; len(got) != 1 || got[0] != all[2].ID {
 		t.Fatalf("drill with nothing selected = %v; want cursor template", got)
 	}
@@ -188,10 +196,36 @@ func TestDrillTestAndEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := New(t.Context(), e.deps())
+	m, _ = press(t, m, "?")
+	contains(t, view(m), "## What it is for", "? guide")
+	m, _ = press(t, m, "?")
+	if m.guide != "" {
+		t.Fatal("? did not close the guide")
+	}
+	m, _ = press(t, m, "?", "esc")
+	if m.guide != "" || m.screen != drillScreen {
+		t.Fatal("esc should close the guide first")
+	}
+	m, _ = press(t, m, "?", "j")
+	if m.guide != "" {
+		t.Fatal("moving should close the guide")
+	}
+	m, _ = press(t, m, "k")
 	m, cmd := press(t, m, "e")
 	if cmd == nil || m.ws.State.Drill.Started.IsZero() {
 		t.Fatal("e did not start the clock and open the editor")
 	}
+	e.now = e.now.Add(time.Minute)
+	m, _ = press(t, m, "p")
+	contains(t, view(m), "1m0s (paused)", "clock paused; press p to resume", "p pause/resume")
+	e.now = e.now.Add(10 * time.Minute)
+	contains(t, view(m), "1m0s (paused)")
+	m, _ = press(t, m, "p")
+	contains(t, view(m), "drill  1m0s  ", "clock resumed")
+	if strings.Contains(view(m), "(paused)") {
+		t.Fatal("still shown as paused after resume")
+	}
+	e.now = e.now.Add(-time.Minute)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(Model)
 	next, cmd = m.Update(tickMsg(e.now))

@@ -44,8 +44,9 @@ func Run(ctx context.Context, args []string, env Env) error {
 		Short: "Drill the algorithm templates behind NeetCode-style problems until they are automatic",
 		Long: "kata-machine writes fresh template stubs into the practice folder and times you filling them in.\n\n" +
 			"  kata-machine focus graphs                    what you are working through now\n" +
-			"  kata-machine warmup -r \"daily temperatures\"  3 focus templates + 1 for today's review\n" +
+			"  kata-machine warmup -t \"word ladder\" -r \"daily temperatures\"   one template per problem today\n" +
 			"  kata-machine start                           start the clock when you sit down\n" +
+			"  kata-machine pause / resume                  stop the clock for a break\n" +
 			"  kata-machine test                            per-template splits and bests",
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -54,8 +55,9 @@ func Run(ctx context.Context, args []string, env Env) error {
 	root.SetOut(env.Out)
 	root.SetErr(env.Out)
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(listCmd(env), lookupCmd(env), focusCmd(env), warmupCmd(env), drillCmd(env), startCmd(env), statusCmd(env),
-		testCmd(env), solutionCmd(env))
+	root.AddCommand(listCmd(env), lookupCmd(env), focusCmd(env), warmupCmd(env), drillCmd(env), startCmd(env), pauseCmd(env),
+		resumeCmd(env), statusCmd(env),
+		testCmd(env), explainCmd(env), solutionCmd(env))
 	return root.ExecuteContext(ctx)
 }
 
@@ -157,7 +159,7 @@ func warmupCmd(env Env) *cobra.Command {
 	var opts drillOptions
 	cmd := &cobra.Command{
 		Use:   "warmup",
-		Short: "Fresh drill: n templates (for --target problems first, then focus) + one for today's review",
+		Short: "Fresh drill: one template per --target problem and per --review, topped up from focus to -n",
 		Example: "  kata-machine warmup\n" +
 			"  kata-machine warmup -r \"daily temperatures\"\n" +
 			"  kata-machine warmup -t \"redundant connection\" -t \"word ladder\" -r \"partition equal subset sum\"",
@@ -185,9 +187,9 @@ func warmupCmd(env Env) *cobra.Command {
 		},
 	}
 	opts.flags(cmd)
-	cmd.Flags().IntVarP(&req.Count, "count", "n", 3, "templates to include besides the review")
-	cmd.Flags().StringArrayVarP(&req.Targets, "target", "t", nil, "a problem you are about to solve (repeatable); its templates go first")
-	cmd.Flags().StringVarP(&req.Review, "review", "r", "", "add a template for this problem, template, or section")
+	cmd.Flags().IntVarP(&req.Count, "count", "n", 1, "minimum templates besides reviews; focus fills what targets leave")
+	cmd.Flags().StringArrayVarP(&req.Targets, "target", "t", nil, "a problem you will solve today (repeatable): one template each")
+	cmd.Flags().StringArrayVarP(&req.Reviews, "review", "r", nil, "a review problem, template, or section (repeatable): one template each")
 	return cmd
 }
 
@@ -235,9 +237,13 @@ func start(env Env, w *practice.Workspace) error {
 		return err
 	}
 	var b strings.Builder
-	if running {
-		fmt.Fprintf(&b, "Clock already running for %s.\n", env.Now().Sub(w.State.Drill.Started).Round(time.Second))
-	} else {
+	d := w.State.Drill
+	switch {
+	case running && !d.Paused.IsZero():
+		fmt.Fprintf(&b, "Clock paused at %s; run `%s resume` to continue.\n", d.Elapsed(env.Now()).Round(time.Second), program)
+	case running:
+		fmt.Fprintf(&b, "Clock already running for %s.\n", d.Elapsed(env.Now()).Round(time.Second))
+	default:
 		b.WriteString("Clock started. Files:\n")
 	}
 	for _, id := range w.State.Drill.Templates {
@@ -248,10 +254,54 @@ func start(env Env, w *practice.Workspace) error {
 	return write(env, b.String())
 }
 
+func pauseCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "pause",
+		Short: "Pause the drill's clock; time until resume does not count",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
+			}
+			paused, err := w.Pause(env.Now())
+			if err != nil {
+				return err
+			}
+			elapsed := w.State.Drill.Elapsed(env.Now()).Round(time.Second)
+			if paused {
+				return write(env, fmt.Sprintf("Clock already paused at %s.\n", elapsed))
+			}
+			return write(env, fmt.Sprintf("Clock paused at %s. Run `%s resume` to continue.\n", elapsed, program))
+		},
+	}
+}
+
+func resumeCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "resume",
+		Short: "Resume a paused clock",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			w, err := practice.Open(env.Root)
+			if err != nil {
+				return err
+			}
+			gap, err := w.Resume(env.Now())
+			if err != nil {
+				return err
+			}
+			return write(env, fmt.Sprintf("Clock resumed at %s after a %s pause.\n",
+				w.State.Drill.Elapsed(env.Now()).Round(time.Second), gap.Round(time.Second)))
+		},
+	}
+}
+
 type statusJSON struct {
 	Started        *time.Time       `json:"started"`
 	ElapsedSeconds int              `json:"elapsedSeconds"`
 	Done           bool             `json:"done"`
+	Paused         bool             `json:"paused"`
 	Templates      []templateStatus `json:"templates"`
 }
 
@@ -295,7 +345,7 @@ func statusCmd(env Env) *cobra.Command {
 }
 
 func toJSON(rep practice.Report) statusJSON {
-	out := statusJSON{ElapsedSeconds: int(rep.Elapsed.Seconds()), Done: rep.Done, Templates: []templateStatus{}}
+	out := statusJSON{ElapsedSeconds: int(rep.Elapsed.Seconds()), Done: rep.Done, Paused: rep.Paused, Templates: []templateStatus{}}
 	if !rep.Started.IsZero() {
 		out.Started = &rep.Started
 	}
@@ -344,6 +394,26 @@ func testCmd(env Env) *cobra.Command {
 	return cmd
 }
 
+func explainCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "explain <template>",
+		Short: "Explain a template: what it is for, how to spot it, the steps, an example, and pitfalls",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			k, ok := katas.Find(args[0])
+			if !ok {
+				return unknown(args[0])
+			}
+			guide, err := k.Guide()
+			if err != nil {
+				return err
+			}
+			_, err = env.Out.Write(guide)
+			return err
+		},
+	}
+}
+
 func solutionCmd(env Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "solution <template>",
@@ -367,14 +437,23 @@ func solutionCmd(env Env) *cobra.Command {
 type drillOptions struct {
 	noHints bool
 	start   bool
+	force   bool
 }
 
 func (o *drillOptions) flags(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&o.noHints, "no-hints", false, "strip the \"Template:\" hints from stub docs")
 	cmd.Flags().BoolVar(&o.start, "start", false, "start the clock right away")
+	cmd.Flags().BoolVar(&o.force, "force", false, "replace the current drill even if it has unfinished, edited stubs")
 }
 
 func drill(env Env, w *practice.Workspace, ks []katas.Kata, opts drillOptions) error {
+	edited, err := w.Unfinished()
+	switch {
+	case errors.Is(err, practice.ErrUnfinished) && !opts.force:
+		return fmt.Errorf("%w: %s; finish it, or pass --force to replace it", err, strings.Join(edited, ", "))
+	case err != nil && !errors.Is(err, practice.ErrUnfinished):
+		return err
+	}
 	if err := w.Drill(ks, !opts.noHints, env.Now()); err != nil {
 		return err
 	}
@@ -389,7 +468,11 @@ func drill(env Env, w *practice.Workspace, ks []katas.Kata, opts drillOptions) e
 	if opts.start {
 		return start(env, w)
 	}
-	return write(env, fmt.Sprintf("\nRun `%s start` when you sit down to start the clock.\n", program))
+	guides := ""
+	if !opts.noHints {
+		guides = fmt.Sprintf("Each folder has a GUIDE.md (or `%s explain <template>`). ", program)
+	}
+	return write(env, fmt.Sprintf("\n%sRun `%s start` when you sit down to start the clock.\n", guides, program))
 }
 
 func line(w *practice.Workspace, k katas.Kata) string {

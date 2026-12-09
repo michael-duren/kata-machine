@@ -12,6 +12,8 @@ import (
 //go:embed catalog
 var files embed.FS
 
+const guideFile = "GUIDE.md"
+
 // Kata describes one template backed by a reference package under catalog/<Pkg>.
 // Problems lists the NeetCode 150 problems (and a few close relatives) the template is the core of.
 type Kata struct {
@@ -80,6 +82,11 @@ func ForProblem(query string) []Kata {
 // Solution returns the reference implementation source.
 func (k Kata) Solution() ([]byte, error) {
 	return k.read(k.Pkg + ".go")
+}
+
+// Guide returns the template's GUIDE.md: what it is for, how to spot it, the idea, steps, an example, and pitfalls.
+func (k Kata) Guide() ([]byte, error) {
+	return k.read(guideFile)
 }
 
 // Test returns the test file source shared by the reference and the practice stub.
@@ -202,7 +209,7 @@ var catalog = []Kata{
 	{"topo-sort", "topokahn", graphs, "Kahn topological sort",
 		ps("Course Schedule", "Course Schedule II", "Alien Dictionary")},
 	{"cycle-detection", "cycledirected", graphs, "3-color DFS cycle detection + DFS topo order",
-		ps("Course Schedule", "Course Schedule II", "Graph Valid Tree", "Redundant Connection")},
+		ps("Course Schedule", "Course Schedule II", "Graph Valid Tree")},
 	{"union-find", "unionfind", graphs, "Union-find with path compression + union by size",
 		ps("Redundant Connection", "Graph Valid Tree", "Number of Connected Components In An Undirected Graph",
 			"Min Cost to Connect All Points", "Accounts Merge")},

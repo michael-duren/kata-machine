@@ -39,6 +39,57 @@ func TestCatalogMatchesDirectories(t *testing.T) {
 	}
 }
 
+func TestEveryKataHasAGuide(t *testing.T) {
+	for _, k := range All() {
+		b, err := k.Guide()
+		if err != nil {
+			t.Errorf("%s: %v", k.ID, err)
+			continue
+		}
+		g := string(b)
+		if !strings.HasPrefix(g, "# ") || len(strings.Fields(g)) < 250 {
+			t.Errorf("%s: guide needs a title and real content (%d words)", k.ID, len(strings.Fields(g)))
+		}
+		for _, section := range []string{"## What it is for", "## Spot it", "## The idea", "## Steps", "## Example", "## Complexity", "## Pitfalls", "## In this drill"} {
+			if !strings.Contains(g, section) {
+				t.Errorf("%s: guide missing %q", k.ID, section)
+			}
+		}
+		src, err := k.Solution()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range exportedFuncs(string(src)) {
+			if !strings.Contains(g, "`"+name+"`") && !strings.Contains(g, "`"+name+"(") {
+				t.Errorf("%s: guide does not explain %s", k.ID, name)
+			}
+		}
+	}
+}
+
+func exportedFuncs(src string) []string {
+	var out []string
+	for _, line := range strings.Split(src, "\n") {
+		rest, ok := strings.CutPrefix(line, "func ")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(rest, "(") {
+			recv := strings.Fields(rest)[1]
+			recv = strings.TrimLeft(strings.TrimRight(recv, ")"), "*")
+			if recv == "" || recv[0] < 'A' || recv[0] > 'Z' {
+				continue
+			}
+			rest = rest[strings.Index(rest, ")")+2:]
+		}
+		name := rest[:strings.Index(rest, "(")]
+		if name != "" && name[0] >= 'A' && name[0] <= 'Z' {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func TestFindAndSections(t *testing.T) {
 	if k, ok := Find("union-find"); !ok || k.Pkg != "unionfind" {
 		t.Fatalf("Find(union-find) = %+v, %v", k, ok)
@@ -77,7 +128,7 @@ func TestForProblem(t *testing.T) {
 		"daily temperatures": {"monotonic-stack"},
 		"  KOKO ":            {"search-answer"},
 		"course schedule ii": {"topo-sort", "cycle-detection"},
-		"redundant":          {"cycle-detection", "union-find"},
+		"redundant":          {"union-find"},
 	}
 	for q, want := range cases {
 		if got := ids(ForProblem(q)); !slices.Equal(got, want) {

@@ -4,6 +4,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -18,9 +19,9 @@ import (
 
 const (
 	pickHelp   = "j/k move  space select  s section  f focus  w warmup  enter drill  d drill view  q quit"
-	drillHelp  = "j/k move  s start clock  e edit+test (starts clock)  t test all  esc picker  q quit"
+	drillHelp  = "j/k move  ? guide  s start clock  p pause/resume  e edit+test (starts clock)  t test all  esc picker  q quit"
 	outputRows = 6
-	warmupSize = 3
+	warmupSize = 2
 )
 
 // Deps are the outside-world hooks the model needs.
@@ -64,6 +65,8 @@ type Model struct {
 	status   string
 	output   []string
 	testing  bool
+	guide    string
+	pending  []katas.Kata
 	width    int
 }
 
@@ -132,6 +135,15 @@ func (m Model) key(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) pickKey(k string) (tea.Model, tea.Cmd) {
+	if m.pending != nil {
+		ks := m.pending
+		m.pending = nil
+		if k == "y" {
+			return m.replace(ks), nil
+		}
+		m.status = "kept the current drill"
+		return m, nil
+	}
 	cur := m.all[m.cursor]
 	switch k {
 	case "j", "down":
@@ -186,6 +198,20 @@ func (m Model) pickKey(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) drill(ks []katas.Kata) Model {
+	if edited, err := m.ws.Unfinished(); err != nil {
+		if errors.Is(err, practice.ErrUnfinished) {
+			m.pending = ks
+			m.status = fmt.Sprintf("unfinished work in %s; press y to replace it, any other key to keep it",
+				strings.Join(edited, ", "))
+			return m
+		}
+		m.status = err.Error()
+		return m
+	}
+	return m.replace(ks)
+}
+
+func (m Model) replace(ks []katas.Kata) Model {
 	if err := m.ws.Drill(ks, true, m.deps.Now()); err != nil {
 		m.status = err.Error()
 		return m
@@ -200,13 +226,31 @@ func (m Model) drillKey(k string) (tea.Model, tea.Cmd) {
 	ids := m.ws.State.Drill.Templates
 	switch k {
 	case "j", "down":
-		m.dcursor = min(m.dcursor+1, len(ids)-1)
+		m.dcursor, m.guide = min(m.dcursor+1, len(ids)-1), ""
 	case "k", "up":
-		m.dcursor = max(m.dcursor-1, 0)
+		m.dcursor, m.guide = max(m.dcursor-1, 0), ""
 	case "esc":
+		if m.guide != "" {
+			m.guide = ""
+			return m, nil
+		}
 		m.screen = pickScreen
+	case "?":
+		if m.guide != "" {
+			m.guide = ""
+			return m, nil
+		}
+		k, _ := katas.Find(ids[m.dcursor])
+		g, err := k.Guide()
+		if err != nil {
+			m.status = err.Error()
+			return m, nil
+		}
+		m.guide = string(g)
 	case "s":
 		m = m.start()
+	case "p":
+		m = m.togglePause()
 	case "t":
 		if m.ws.State.Drill.Started.IsZero() {
 			m.status = "clock not started; press s"
@@ -237,6 +281,24 @@ func (m Model) start() Model {
 	case !running:
 		m.status = "clock started"
 	}
+	return m
+}
+
+func (m Model) togglePause() Model {
+	now := m.deps.Now()
+	if !m.ws.State.Drill.Paused.IsZero() {
+		if _, err := m.ws.Resume(now); err != nil {
+			m.status = err.Error()
+			return m
+		}
+		m.status = "clock resumed"
+		return m
+	}
+	if _, err := m.ws.Pause(now); err != nil {
+		m.status = err.Error()
+		return m
+	}
+	m.status = "clock paused; press p to resume"
 	return m
 }
 
@@ -333,7 +395,10 @@ func (m Model) drillView(b *strings.Builder) {
 	d := m.ws.State.Drill
 	clock := "clock not started"
 	if !d.Started.IsZero() {
-		clock = m.deps.Now().Sub(d.Started).Round(time.Second).String()
+		clock = d.Elapsed(m.deps.Now()).Round(time.Second).String()
+	}
+	if !d.Paused.IsZero() {
+		clock += " (paused)"
 	}
 	fmt.Fprintf(b, "drill  %s  %d/%d passed\n\n", clock, len(d.Solved), len(d.Templates))
 	for i, id := range d.Templates {
@@ -346,6 +411,9 @@ func (m Model) drillView(b *strings.Builder) {
 		}
 		k, _ := katas.Find(id)
 		fmt.Fprintf(b, "%s%s %-18s %s%s\n", cursor, mark, id, k.Title, best(m.ws, id))
+	}
+	if m.guide != "" {
+		b.WriteString("\n" + m.guide)
 	}
 }
 

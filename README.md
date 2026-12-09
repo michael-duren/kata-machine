@@ -15,10 +15,13 @@ first) plus one template for whatever the day's review problem is:
 go build -o ~/.local/bin/kata-machine ./cmd/cli && go build -o ~/.local/bin/kata-machine-tui ./cmd/tui   # once
 
 kata-machine focus graphs                       # saved; several sections are fine
-kata-machine warmup -r "daily temperatures"     # 3 graph templates + monotonic-stack, written to ~/katas
-kata-machine warmup -t "word ladder" -t "redundant connection" -r "partition equal subset sum"
-kata-machine warmup -n 2 -r sliding-window      # review can be a problem, template, or section
+kata-machine warmup -t "redundant connection" -r "partition equal subset sum"   # one template per problem today
+kata-machine warmup -r "daily temperatures"     # no target: 1 focus template + monotonic-stack
+kata-machine warmup -n 2 -r sliding-window      # -n tops up from focus; a review can be a problem, template or section
+kata-machine explain union-find                 # what it is for, how to spot it, steps, example, pitfalls
 kata-machine start                              # start the clock when you sit down
+kata-machine pause                              # stop the clock for a break; the pause never counts
+kata-machine resume                             # pick up where you left off
 kata-machine test                               # per-template split since the last pass, plus your best
 kata-machine status [--json]                    # where the drill stands, without running tests
 kata-machine test -v union-find                 # go test output, one template
@@ -30,9 +33,11 @@ kata-machine solution nearest
 ```
 
 Practice files live in `~/katas` (override with `APP_PRACTICE_DIR`), away from this source tree. Every `warmup`/`drill`
-wipes the previous stubs; the clock waits for `start` (or `--start`). `-t` names problems you are about to solve: their
-templates go first and the focus section fills the rest. A template's split is the time from the start (or the previous
-template's first pass) to its own first pass. Best splits are saved in `~/katas/state.json`.
+wipes the previous stubs; the clock waits for `start` (or `--start`). Each `-t` (a problem you will solve today) and
+each `-r` (a review) gets exactly one template, least recently drilled first; the focus section only fills up to `-n`
+(default 1). If the current drill has edited stubs that have not passed yet, `warmup`/`drill` refuse to replace it
+unless you pass `--force`. Every stub folder also gets a `GUIDE.md` explaining the template (skipped with `--no-hints`). A template's split is the time from the start (or the previous
+template's first pass) to its own first pass, minus any time spent paused. Best splits are saved in `~/katas/state.json`.
 
 The `/warmup` Claude Code skill (`~/.claude/skills/warmup`) fills in `focus`, `-t` and `-r` from LeetGrinder, and
 `/warmup log` records the finished drill in Career (the "Daily warmup" schedule session plus a "Template drills" note).
@@ -44,7 +49,7 @@ backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerpl
 ## TUI
 
 `kata-machine-tui`. Picker: `space` select, `s` select section, `f` toggle the section as focus, `w` warm up from
-focus, `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `s` starts the clock, `e`
+focus, `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `?` shows the guide, `s` starts the clock, `p` pauses or resumes it, `e`
 starts it and opens the stub in `$EDITOR` (default `nvim`), testing it when you quit the editor, `t` tests all, `esc`
 back.
 
@@ -56,12 +61,14 @@ Every template is a real, tested package under `internal/katas/catalog/<pkg>/`:
 
 - `<pkg>.go` is the reference solution; doc comments describe the task, and a `Template:` line sums up the pattern.
 - `<pkg>_test.go` tests it with `go test ./...`. The same file is copied into the workspace.
+- `GUIDE.md` explains the pattern for someone learning it: what it is for, how to spot it, the idea, steps, a worked
+  example, complexity, pitfalls, and what each function asks for.
 
 Stubs are generated from the reference: exported signatures and docs stay, bodies become `// TODO` plus a zero-value
 return, structs with methods are emptied, and unexported code is dropped unless its doc comment says `Provided:`.
 
 To add one: create `internal/katas/catalog/<pkg>/` with a passing solution and test, then register it (section,
-title, NC150 problems) in `catalog` in `internal/katas/katas.go`. `go test ./internal/katas` checks registration and
+title, NC150 problems) in `catalog` in `internal/katas/katas.go`, and write its `GUIDE.md`. `go test ./internal/katas` checks registration and
 that every stub compiles against its test.
 
 ## Commands

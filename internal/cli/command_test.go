@@ -136,9 +136,10 @@ func TestWarmupAndTest(t *testing.T) {
 	}
 	h.must(t, "focus", "graphs")
 	graphs := katas.InSection("graphs")
-	out := h.must(t, "warmup", "-r", "daily temperatures")
-	contains(t, out, "Drill: 4 templates", graphs[0].ID, graphs[2].ID, "monotonic-stack", "kata-machine start")
-	lacks(t, out, graphs[3].ID)
+	contains(t, h.must(t, "warmup", "-r", "daily temperatures"), "Drill: 2 templates", graphs[0].ID, "monotonic-stack")
+	out := h.must(t, "warmup", "-n", "3", "-r", "daily temperatures")
+	contains(t, out, "Drill: 4 templates", graphs[1].ID, graphs[3].ID, "monotonic-stack", "kata-machine start", "GUIDE.md")
+	lacks(t, out, graphs[0].ID)
 	if err := h.run(t, "test"); !errors.Is(err, practice.ErrNotStarted) {
 		t.Fatalf("test before start = %v", err)
 	}
@@ -149,27 +150,40 @@ func TestWarmupAndTest(t *testing.T) {
 	h.now = h.now.Add(10 * time.Second)
 	contains(t, h.must(t, "start"), "Clock already running for 10s")
 	h.now = h.now.Add(-10 * time.Second)
+	if err := h.run(t, "resume"); !errors.Is(err, practice.ErrNotPaused) {
+		t.Fatalf("resume while running = %v", err)
+	}
+	h.now = h.now.Add(time.Minute)
+	contains(t, h.must(t, "pause"), "Clock paused at 1m0s", "kata-machine resume")
+	h.now = h.now.Add(30 * time.Minute)
+	contains(t, h.must(t, "pause"), "Clock already paused at 1m0s")
+	contains(t, h.must(t, "start"), "Clock paused at 1m0s", "kata-machine resume")
+	contains(t, h.must(t, "status"), "paused, 1m0s total")
+	contains(t, h.must(t, "status", "--json"), `"paused": true`)
+	contains(t, h.must(t, "resume"), "Clock resumed at 1m0s after a 30m0s pause")
+	contains(t, h.must(t, "status", "--json"), `"paused": false`)
+	h.now = h.now.Add(-time.Minute)
 	if _, err := os.Stat(filepath.Join(h.root, "nextgreater", "nextgreater.go")); err != nil {
 		t.Fatal("review stub not written")
 	}
 
 	h.now = h.now.Add(4 * time.Minute)
-	h.pass[graphs[0].Pkg] = true
+	h.pass[graphs[1].Pkg] = true
 	err := h.run(t, "test")
 	if !errors.Is(err, ErrTestsFailed) {
 		t.Fatalf("partial test = %v", err)
 	}
-	contains(t, h.out.String(), "✓ "+graphs[0].ID, "4m0s  new best", "✗ monotonic-stack", "in progress, 4m0s total")
+	contains(t, h.out.String(), "✓ "+graphs[1].ID, "4m0s  new best", "✗ monotonic-stack", "in progress, 4m0s total")
 	lacks(t, h.out.String(), "FAIL\tpractice")
 
-	for _, id := range []string{graphs[1].ID, graphs[2].ID, "monotonic-stack"} {
+	for _, id := range []string{graphs[2].ID, graphs[3].ID, "monotonic-stack"} {
 		k, _ := katas.Find(id)
 		h.pass[k.Pkg] = true
 	}
 	h.now = h.now.Add(6 * time.Minute)
 	contains(t, h.must(t, "test", "-v"), "ok  \tpractice/", "(passed earlier)", "2m0s  new best", "all templates passed, 10m0s total")
 	contains(t, h.must(t, "list", "-s", "graphs"), "(best 4m0s)")
-	contains(t, h.must(t, "status"), "✓ "+graphs[0].ID, "all templates passed, 10m0s total")
+	contains(t, h.must(t, "status"), "✓ "+graphs[1].ID, "all templates passed, 10m0s total")
 	var st statusJSON
 	if err := json.Unmarshal([]byte(h.must(t, "status", "--json")), &st); err != nil {
 		t.Fatal(err)
@@ -180,14 +194,16 @@ func TestWarmupAndTest(t *testing.T) {
 	}
 
 	out = h.must(t, "warmup", "-n", "2")
-	contains(t, out, "Drill: 2 templates", graphs[3].ID, graphs[4].ID)
+	contains(t, out, "Drill: 2 templates", graphs[4].ID, graphs[5].ID)
 	if err := h.run(t, "warmup", "-n", "-1"); err == nil {
 		t.Fatal("negative count accepted")
 	}
 	contains(t, h.must(t, "warmup", "-n", "1", "-r", "zzz"), `no template for "zzz", skipped`, "Drill: 1 templates")
 	h.must(t, "focus", "--clear")
-	out = h.must(t, "warmup", "-t", "redundant connection", "-t", "word ladder", "-r", "partition equal subset sum")
-	contains(t, out, "Drill: 4 templates", "cycle-detection", "implicit-bfs", "union-find", "knapsack-01", "Run `kata-machine start`")
+	out = h.must(t, "warmup", "-t", "redundant connection", "-r", "partition equal subset sum")
+	contains(t, out, "Drill: 2 templates", "knapsack-01", "Run `kata-machine start`")
+	out = h.must(t, "warmup", "-t", "word ladder", "-t", "redundant connection", "-r", "daily temperatures", "-r", "koko")
+	contains(t, out, "Drill: 4 templates", "implicit-bfs", "monotonic-stack", "search-answer")
 	if err := h.run(t, "warmup", "-t", "zzz"); err == nil {
 		t.Fatal("warmup with nothing matched accepted")
 	}
@@ -213,7 +229,16 @@ func TestDrill(t *testing.T) {
 	if err != nil || !strings.Contains(string(stub), "Template:") {
 		t.Fatalf("hinted stub: %v", err)
 	}
-	h.must(t, "drill", "trie", "--no-hints")
+	if err := os.WriteFile(filepath.Join(h.root, "trie", "trie.go"), []byte("package trie // halfway\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.run(t, "drill", "bits"); !errors.Is(err, practice.ErrUnfinished) || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("replacing unfinished work = %v", err)
+	}
+	if err := h.run(t, "warmup", "-r", "bits"); !errors.Is(err, practice.ErrUnfinished) {
+		t.Fatalf("warmup over unfinished work = %v", err)
+	}
+	h.must(t, "drill", "trie", "--no-hints", "--force")
 	stub, _ = os.ReadFile(filepath.Join(h.root, "trie", "trie.go"))
 	if strings.Contains(string(stub), "Template:") {
 		t.Fatal("--no-hints kept hints")
@@ -228,6 +253,17 @@ func TestDrill(t *testing.T) {
 	}
 }
 
+func TestExplain(t *testing.T) {
+	h := newHarness(t)
+	contains(t, h.must(t, "explain", "implicit-bfs"), "## What it is for", "`LadderLength(")
+	if err := h.run(t, "explain", "nope"); err == nil {
+		t.Fatal("unknown template accepted")
+	}
+	if err := h.run(t, "explain"); err == nil {
+		t.Fatal("missing argument accepted")
+	}
+}
+
 func TestSolution(t *testing.T) {
 	h := newHarness(t)
 	contains(t, h.must(t, "solution", "nearest"), "func Closest(nums []int, x int) int")
@@ -239,7 +275,7 @@ func TestSolution(t *testing.T) {
 func TestHelpAndErrors(t *testing.T) {
 	h := newHarness(t)
 	for _, args := range [][]string{{"--help"}, {"help"}, {}} {
-		contains(t, h.must(t, args...), "warmup", "focus", "drill", "start", "test", "lookup", "solution")
+		contains(t, h.must(t, args...), "warmup", "focus", "drill", "start", "test", "lookup", "explain", "solution")
 	}
 	for _, args := range [][]string{{"bogus"}, {"--bogus"}, {"list", "extra"}, {"warmup", "extra"}} {
 		if err := h.run(t, args...); err == nil {

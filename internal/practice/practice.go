@@ -35,6 +35,10 @@ var (
 	ErrNoDrill = errors.New("no drill yet; run `kata-machine warmup` or `kata-machine drill`")
 	// ErrNotStarted reports a test run before the drill's clock was started.
 	ErrNotStarted = errors.New("clock not started; run `kata-machine start` when you begin")
+	// ErrNotPaused reports a resume while the drill's clock is running.
+	ErrNotPaused = errors.New("clock not paused; run `kata-machine pause` to stop it")
+	// ErrUnfinished reports that replacing the drill would delete edited stubs that have not passed yet.
+	ErrUnfinished = errors.New("the current drill has unfinished work")
 	// ErrNoFocus reports a warm-up request without focus sections or a review.
 	ErrNoFocus = errors.New("no focus set; run `kata-machine focus <section>` or pass --target / --review")
 
@@ -59,9 +63,12 @@ type State struct {
 	History map[string]*Record `json:"history"`
 }
 
-// Drill is the current set of template stubs, when its clock started (zero until Start), and when each first passed.
+// Drill is the current set of template stubs, when its clock started (zero until Start), when it was paused (zero
+// while running), and when each first passed. Resume shifts Started and Solved forward by the pause.
 type Drill struct {
+	Hints     bool                 `json:"hints,omitempty"`
 	Started   time.Time            `json:"started,omitzero"`
+	Paused    time.Time            `json:"paused,omitzero"`
 	Templates []string             `json:"templates"`
 	Solved    map[string]time.Time `json:"solved"`
 }
@@ -91,6 +98,7 @@ type Report struct {
 	Started time.Time
 	Elapsed time.Duration
 	Done    bool
+	Paused  bool
 }
 
 // Workspace is an opened practice root and its state.
@@ -154,60 +162,48 @@ func CheckSections(sections []string) error {
 	return nil
 }
 
-// WarmupRequest says what a warm-up should cover. Targets and Review may each be a template ID, a section, or (part
-// of) a problem name such as "daily temperatures".
+// WarmupRequest says what a warm-up should cover. Each target and review may be a template ID, a section, or (part of)
+// a problem name such as "daily temperatures".
 type WarmupRequest struct {
 	Count   int
 	Targets []string
-	Review  string
+	Reviews []string
 }
 
-// WarmupPlan is the chosen templates plus any targets or review that no template matched.
+// WarmupPlan is the chosen templates plus any targets or reviews that no template matched.
 type WarmupPlan struct {
 	Katas     []katas.Kata
 	Unmatched []string
 }
 
-// Warmup fills Count slots with templates for Targets first, then focus templates least recently drilled first, and
-// adds one extra template for Review. Unmatched names are reported in the plan, not as an error.
+// Warmup picks one template per target and per review (least recently drilled first), then tops up to Count
+// non-review templates from the focus sections. Unmatched names are reported in the plan, not as an error.
 func (w *Workspace) Warmup(req WarmupRequest) (WarmupPlan, error) {
-	if len(w.State.Focus) == 0 && len(req.Targets) == 0 && req.Review == "" {
+	if len(w.State.Focus) == 0 && len(req.Targets) == 0 && len(req.Reviews) == 0 {
 		return WarmupPlan{}, ErrNoFocus
 	}
 	var plan WarmupPlan
 	picked := func(k katas.Kata) bool {
 		return slices.ContainsFunc(plan.Katas, func(p katas.Kata) bool { return p.ID == k.ID })
 	}
-	fresh := func(ks []katas.Kata) []katas.Kata {
-		return slices.DeleteFunc(slices.Clone(ks), picked)
+	pickOne := func(name string) {
+		ks := matches(name)
+		if len(ks) == 0 {
+			plan.Unmatched = append(plan.Unmatched, name)
+			return
+		}
+		plan.Katas = append(plan.Katas, w.leastRecent(slices.DeleteFunc(ks, picked), 1)...)
 	}
-	var targets [][]katas.Kata
 	for _, t := range req.Targets {
-		if ks := matches(t); len(ks) > 0 {
-			targets = append(targets, ks)
-		} else {
-			plan.Unmatched = append(plan.Unmatched, t)
-		}
-	}
-	for _, ks := range targets {
-		if len(plan.Katas) < req.Count {
-			plan.Katas = append(plan.Katas, w.leastRecent(fresh(ks), 1)...)
-		}
-	}
-	for _, ks := range targets {
-		plan.Katas = append(plan.Katas, w.leastRecent(fresh(ks), req.Count-len(plan.Katas))...)
+		pickOne(t)
 	}
 	var pool []katas.Kata
 	for _, s := range w.State.Focus {
 		pool = append(pool, katas.InSection(s)...)
 	}
-	plan.Katas = append(plan.Katas, w.leastRecent(fresh(pool), req.Count-len(plan.Katas))...)
-	if req.Review != "" {
-		ks := matches(req.Review)
-		if len(ks) == 0 {
-			plan.Unmatched = append(plan.Unmatched, req.Review)
-		}
-		plan.Katas = append(plan.Katas, w.leastRecent(fresh(ks), 1)...)
+	plan.Katas = append(plan.Katas, w.leastRecent(slices.DeleteFunc(pool, picked), req.Count-len(plan.Katas))...)
+	for _, r := range req.Reviews {
+		pickOne(r)
 	}
 	if len(plan.Katas) == 0 {
 		return plan, fmt.Errorf("no templates match %q; try `kata-machine lookup`", strings.Join(plan.Unmatched, `", "`))
@@ -251,12 +247,21 @@ func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 	if err := ensureModule(w.Root); err != nil {
 		return err
 	}
-	for _, k := range katas.All() {
-		if err := os.RemoveAll(filepath.Join(w.Root, k.Pkg)); err != nil {
-			return err
+	var stale []string
+	if w.State.Drill != nil {
+		stale = w.State.Drill.Templates
+	}
+	for _, k := range ks {
+		stale = append(stale, k.ID)
+	}
+	for _, id := range stale {
+		if k, ok := katas.Find(id); ok {
+			if err := os.RemoveAll(w.Dir(k)); err != nil {
+				return err
+			}
 		}
 	}
-	d := &Drill{Solved: map[string]time.Time{}}
+	d := &Drill{Hints: hints, Solved: map[string]time.Time{}}
 	for _, k := range ks {
 		if err := writeStub(w.Root, k, hints); err != nil {
 			return err
@@ -266,6 +271,41 @@ func (w *Workspace) Drill(ks []katas.Kata, hints bool, now time.Time) error {
 	}
 	w.State.Drill = d
 	return w.Save()
+}
+
+// Unfinished returns the stub files of the current drill that were edited but have not passed yet: the work a new
+// drill would delete. It returns ErrUnfinished alongside a non-empty list.
+func (w *Workspace) Unfinished() ([]string, error) {
+	d := w.State.Drill
+	if d == nil {
+		return nil, nil
+	}
+	var edited []string
+	for _, id := range d.Templates {
+		k, ok := katas.Find(id)
+		if _, solved := d.Solved[id]; !ok || solved {
+			continue
+		}
+		path := filepath.Join(w.Dir(k), k.Pkg+".go")
+		got, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		fresh, err := k.Stub(d.Hints)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(got, fresh) {
+			edited = append(edited, path)
+		}
+	}
+	if len(edited) > 0 {
+		return edited, ErrUnfinished
+	}
+	return nil, nil
 }
 
 // Start starts the drill's clock and reports whether it was already running (in which case nothing changes).
@@ -279,6 +319,56 @@ func (w *Workspace) Start(now time.Time) (bool, error) {
 	}
 	d.Started = now
 	return false, w.Save()
+}
+
+// Pause stops the drill's clock and reports whether it was already paused (in which case nothing changes).
+func (w *Workspace) Pause(now time.Time) (bool, error) {
+	d := w.State.Drill
+	if d == nil {
+		return false, ErrNoDrill
+	}
+	if d.Started.IsZero() {
+		return false, ErrNotStarted
+	}
+	if !d.Paused.IsZero() {
+		return true, nil
+	}
+	d.Paused = now
+	return false, w.Save()
+}
+
+// Resume restarts a paused clock, moving the start and every pass time forward by the pause so splits ignore it.
+// It returns how long the clock was paused.
+func (w *Workspace) Resume(now time.Time) (time.Duration, error) {
+	d := w.State.Drill
+	if d == nil {
+		return 0, ErrNoDrill
+	}
+	if d.Paused.IsZero() {
+		return 0, ErrNotPaused
+	}
+	gap := max(now.Sub(d.Paused), 0)
+	d.Started = d.Started.Add(gap)
+	for id, t := range d.Solved {
+		d.Solved[id] = t.Add(gap)
+	}
+	d.Paused = time.Time{}
+	return gap, w.Save()
+}
+
+// Elapsed is the clock's running time at now, frozen while paused; it is zero before Start.
+func (d *Drill) Elapsed(now time.Time) time.Duration {
+	if d.Started.IsZero() {
+		return 0
+	}
+	return d.clock(now).Sub(d.Started)
+}
+
+func (d *Drill) clock(now time.Time) time.Time {
+	if !d.Paused.IsZero() {
+		return d.Paused
+	}
+	return now
 }
 
 func (w *Workspace) record(id string) *Record {
@@ -346,6 +436,7 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 	if d.Started.IsZero() {
 		return Report{}, ErrNotStarted
 	}
+	now = d.clock(now)
 	prev := d.Started
 	for _, t := range d.Solved {
 		if t.After(prev) {
@@ -362,7 +453,7 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 	if len(newly) > 0 {
 		split = now.Sub(prev) / time.Duration(len(newly))
 	}
-	rep := Report{Started: d.Started, Elapsed: now.Sub(d.Started)}
+	rep := Report{Started: d.Started, Elapsed: now.Sub(d.Started), Paused: !d.Paused.IsZero()}
 	for _, id := range d.Templates {
 		ran, ok := passed[id]
 		if !ok {
@@ -390,13 +481,13 @@ func (w *Workspace) Record(passed map[string]bool, now time.Time) (Report, error
 }
 
 // Status reports the drill without running tests: each passed template's split, recomputed from its first-pass time.
-// Elapsed runs to the last pass once every template has passed, else to now; it is zero before Start.
+// Elapsed runs to the last pass once every template has passed, else to now (or the pause); it is zero before Start.
 func (w *Workspace) Status(now time.Time) (Report, error) {
 	d := w.State.Drill
 	if d == nil {
 		return Report{}, ErrNoDrill
 	}
-	rep := Report{Started: d.Started, Done: len(d.Solved) == len(d.Templates)}
+	rep := Report{Started: d.Started, Done: len(d.Solved) == len(d.Templates), Paused: !d.Paused.IsZero()}
 	group := map[time.Time]int{}
 	var times []time.Time
 	for _, t := range d.Solved {
@@ -417,7 +508,7 @@ func (w *Workspace) Status(now time.Time) (Report, error) {
 	case rep.Done && len(times) > 0:
 		rep.Elapsed = times[len(times)-1].Sub(d.Started)
 	default:
-		rep.Elapsed = now.Sub(d.Started)
+		rep.Elapsed = d.Elapsed(now)
 	}
 	for _, id := range d.Templates {
 		res := Result{ID: id, Pending: true}
@@ -460,8 +551,11 @@ func (r Report) Summary() string {
 		}
 	}
 	state := "in progress"
-	if r.Done {
+	switch {
+	case r.Done:
 		state = "all templates passed"
+	case r.Paused:
+		state = "paused"
 	}
 	if r.Started.IsZero() {
 		b.WriteString("clock not started\n")
@@ -492,7 +586,17 @@ func writeStub(root string, k katas.Kata, hints bool) error {
 	if err := os.WriteFile(filepath.Join(dir, k.Pkg+".go"), stub, 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, k.Pkg+"_test.go"), test, 0o644)
+	if err := os.WriteFile(filepath.Join(dir, k.Pkg+"_test.go"), test, 0o644); err != nil {
+		return err
+	}
+	if !hints {
+		return nil
+	}
+	guide, err := k.Guide()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "GUIDE.md"), guide, 0o644)
 }
 
 func ensureModule(root string) error {
