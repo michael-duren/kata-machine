@@ -65,6 +65,11 @@ Follow `.rubric/style.md`. Sources, in precedence order after the overrides belo
 - A declaration's documentation comment has at most two physical lines, each at most 150 Unicode characters including `//`.
 <!-- rubric:end -->
 
+## Skills
+
+- `skills/<name>/SKILL.md`: Claude Code skills for using kata-machine, installed by symlink into `~/.claude/skills`
+  (see README). Keep them in step with CLI flags and `status --json` fields when those change.
+
 ## Katas
 
 - Katas are small generic templates, not full problems; list the NC150 problems each one underlies in `Problems`.

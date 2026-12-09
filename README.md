@@ -45,9 +45,6 @@ If the current drill has edited stubs that have not passed yet, `warmup`/`drill`
 unless you pass `--force`. Every stub folder also gets a `GUIDE.md` explaining the template (skipped with `--no-hints`). A template's split is the time from the start (or the previous
 template's first pass) to its own first pass, minus any time spent paused. Best splits are saved in `~/katas/state.json`.
 
-The `/warmup` Claude Code skill (`~/.claude/skills/warmup`) fills in `focus`, `-t` and `-r` from LeetGrinder, and
-`/warmup log` records the finished drill in Career (the "Daily warmup" schedule session plus a "Template drills" note).
-
 Sections: arrays-hashing, two-pointers, sliding-window, binary-search, linked-list, stack, trees, tries,
 backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerplate is never drilled: in Dijkstra the
 `container/heap` type is provided in the stub.
@@ -58,6 +55,19 @@ backtracking, graphs, advanced-graphs, dp, intervals, greedy-bits. Heap boilerpl
 focus (one variant per template), `enter` drill the selection (or the template under the cursor), `d` drill view. Drill view: `?` shows the guide, `s` starts the clock, `p` pauses or resumes it, `e`
 starts it and opens the stub in `$EDITOR` (default `nvim`), testing it when you quit the editor, `t` tests all, `esc`
 back.
+
+## Claude Code skills
+
+`skills/` holds Claude Code skills for kata-machine, versioned with the tool. Install one by symlinking it into your
+skills folder, so pulling the repo updates it:
+
+```sh
+mkdir -p ~/.claude/skills && ln -s "$PWD/skills/warmup" ~/.claude/skills/warmup
+```
+
+- `warmup`: `/warmup` fills in `focus`, `-t` and `-r` from LeetGrinder, and `/warmup log` records the finished drill
+  in Career (the "Daily warmup" schedule session plus a "Template drills" note). It needs a Career MCP server with the
+  LeetGrinder and schedule tools, and rebuilds `~/.local/bin/kata-machine` from the checkout the symlink points to.
 
 The workspace is its own Go module (`module practice`), so `gopls` and `go test` work there on their own.
 
