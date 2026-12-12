@@ -3,7 +3,7 @@ package gridpaths
 import "testing"
 
 func TestUniquePaths(t *testing.T) {
-	cases := []struct{ m, n, want int }{{3, 7, 28}, {3, 2, 3}, {1, 1, 1}, {10, 10, 48620}}
+	cases := []struct{ m, n, want int }{{3, 7, 28}, {3, 2, 3}, {1, 1, 1}, {10, 10, 48620}, {1, 5, 1}, {5, 1, 1}}
 	for _, c := range cases {
 		if got := UniquePaths(c.m, c.n); got != c.want {
 			t.Errorf("UniquePaths(%d, %d) = %d; want %d", c.m, c.n, got, c.want)
@@ -35,6 +35,10 @@ func TestUniquePathsWithObstacles(t *testing.T) {
 		{[][]int{{0, 0, 0}, {0, 1, 0}, {0, 0, 0}}, 2},
 		{[][]int{{0, 1}, {0, 0}}, 1},
 		{[][]int{{1}}, 0},
+		{[][]int{{0, 1, 0}}, 0},
+		{[][]int{{0}, {1}, {0}}, 0},
+		{[][]int{{0, 0}, {0, 1}}, 0},
+		{[][]int{{1, 0}, {0, 0}}, 0},
 	}
 	for _, c := range cases {
 		if got := UniquePathsWithObstacles(c.grid); got != c.want {
@@ -50,5 +54,14 @@ func TestMaximalSquare(t *testing.T) {
 	}
 	if got := MaximalSquare([][]byte{[]byte("0")}); got != 0 {
 		t.Errorf("MaximalSquare(0) = %d", got)
+	}
+	if got := MaximalSquare([][]byte{[]byte("111"), []byte("111"), []byte("111")}); got != 9 {
+		t.Errorf("MaximalSquare(all ones 3x3) = %d; want 9", got)
+	}
+	if got := MaximalSquare([][]byte{[]byte("01"), []byte("10")}); got != 1 {
+		t.Errorf("MaximalSquare(diagonal) = %d; want 1", got)
+	}
+	if got := MaximalSquare(nil); got != 0 {
+		t.Errorf("MaximalSquare(nil) = %d; want 0", got)
 	}
 }

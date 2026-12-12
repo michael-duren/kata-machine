@@ -49,6 +49,8 @@ func TestReverseBetween(t *testing.T) {
 		{[]int{5}, 1, 1, []int{5}},
 		{[]int{1, 2, 3}, 1, 3, []int{3, 2, 1}},
 		{[]int{1, 2, 3}, 1, 2, []int{2, 1, 3}},
+		{[]int{1, 2, 3, 4, 5}, 3, 5, []int{1, 2, 5, 4, 3}},
+		{[]int{1, 2, 3}, 2, 2, []int{1, 2, 3}},
 	}
 	for _, c := range cases {
 		if got := values(ReverseBetween(build(c.in...), c.left, c.right)); !slices.Equal(got, c.want) {

@@ -12,6 +12,7 @@ func TestKnapsack(t *testing.T) {
 		{[]int{5}, []int{10}, 4, 0},
 		{[]int{1, 1, 1}, []int{10, 20, 30}, 2, 50},
 		{nil, nil, 10, 0},
+		{[]int{5}, []int{10}, 10, 10},
 	}
 	for _, c := range cases {
 		if got := Knapsack(c.w, c.v, c.cap); got != c.out {
@@ -29,6 +30,8 @@ func TestCanPartition(t *testing.T) {
 		{[]int{1, 2, 3, 5}, false},
 		{[]int{2, 2}, true},
 		{[]int{1}, false},
+		{[]int{1, 2, 5}, false},
+		{[]int{3, 3, 3, 4, 5}, true},
 	}
 	for _, c := range cases {
 		if got := CanPartition(c.nums); got != c.want {

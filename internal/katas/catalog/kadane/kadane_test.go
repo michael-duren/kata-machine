@@ -28,6 +28,9 @@ func TestMaxProduct(t *testing.T) {
 		{[]int{-2, 0, -1}, 0},
 		{[]int{-2, 3, -4}, 24},
 		{[]int{-2}, -2},
+		{[]int{2, -5, -2, -4, 3}, 24},
+		{[]int{0, 2}, 2},
+		{[]int{-2, -3}, 6},
 	}
 	for _, c := range cases {
 		if got := MaxProduct(c.nums); got != c.want {

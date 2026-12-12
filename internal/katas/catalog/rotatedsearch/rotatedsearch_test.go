@@ -14,6 +14,11 @@ func TestSearch(t *testing.T) {
 			t.Errorf("Search(%v, 100) = %d; want -1", nums, got)
 		}
 	}
+	for _, v := range []int{3, -1} {
+		if got := Search([]int{4, 5, 6, 7, 0, 1, 2}, v); got != -1 {
+			t.Errorf("Search([4 5 6 7 0 1 2], %d) = %d; want -1", v, got)
+		}
+	}
 	if got := Search(nil, 1); got != -1 {
 		t.Errorf("Search(nil) = %d", got)
 	}
@@ -29,6 +34,8 @@ func TestFindMin(t *testing.T) {
 		{[]int{11, 13, 15, 17}, 11},
 		{[]int{2, 1}, 1},
 		{[]int{9}, 9},
+		{[]int{3, 1, 2}, 1},
+		{[]int{2, 3, 1}, 1},
 	}
 	for _, c := range cases {
 		if got := FindMin(c.nums); got != c.want {

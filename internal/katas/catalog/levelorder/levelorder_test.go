@@ -54,6 +54,7 @@ func TestRightSideView(t *testing.T) {
 		{[]int{1, 2, 3, null, 5, null, 4}, []int{1, 3, 4}},
 		{[]int{1, 2, 3, 4}, []int{1, 3, 4}},
 		{[]int{1, null, 3}, []int{1, 3}},
+		{nil, []int{}},
 	}
 	for _, c := range cases {
 		if got := RightSideView(tree(c.vals...)); !slices.Equal(got, c.want) {
@@ -67,5 +68,13 @@ func TestZigzag(t *testing.T) {
 	want := [][]int{{1}, {3, 2}, {4, 5, 6, 7}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ZigzagLevelOrder = %v; want %v", got, want)
+	}
+	got = ZigzagLevelOrder(tree(1, 2, 3, 4, null, null, 5, 6, null, null, 7))
+	want = [][]int{{1}, {3, 2}, {4, 5}, {7, 6}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ZigzagLevelOrder (4 levels) = %v; want %v", got, want)
+	}
+	if got := ZigzagLevelOrder(nil); len(got) != 0 {
+		t.Errorf("ZigzagLevelOrder(nil) = %v", got)
 	}
 }

@@ -47,6 +47,7 @@ func TestMinEatingSpeed(t *testing.T) {
 		{[]int{30, 11, 23, 4, 20}, 5, 30},
 		{[]int{30, 11, 23, 4, 20}, 6, 23},
 		{[]int{1}, 1, 1},
+		{[]int{3, 6, 7, 11}, 100, 1},
 	}
 	for _, c := range cases {
 		if got := MinEatingSpeed(c.piles, c.h); got != c.want {
