@@ -40,6 +40,9 @@ func TestIsValidBST(t *testing.T) {
 		{[]int{10, 5, 15, 2, 7, 12, 20}, true},
 		{[]int{1}, true},
 		{nil, true},
+		{[]int{math.MaxInt}, true},
+		{[]int{0, null, -1}, false},
+		{[]int{3, 1, 5, null, null, 4, 6}, true},
 	}
 	for _, c := range cases {
 		if got := IsValidBST(tree(c.vals...)); got != c.want {

@@ -29,6 +29,7 @@ func TestLongestCommonSubstring(t *testing.T) {
 		{"zxabcdezy", "yzabcdezx", 6},
 		{"abc", "def", 0},
 		{"", "", 0},
+		{"abcde", "ace", 1},
 	}
 	for _, c := range cases {
 		if got := LongestCommonSubstring(c.a, c.b); got != c.want {

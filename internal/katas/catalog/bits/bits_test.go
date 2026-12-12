@@ -37,6 +37,12 @@ func TestCountBits(t *testing.T) {
 	if got, want := CountBits(5), []int{0, 1, 1, 2, 1, 2}; !slices.Equal(got, want) {
 		t.Errorf("CountBits(5) = %v; want %v", got, want)
 	}
+	if got, want := CountBits(0), []int{0}; !slices.Equal(got, want) {
+		t.Errorf("CountBits(0) = %v; want %v", got, want)
+	}
+	if got, want := CountBits(8), []int{0, 1, 1, 2, 1, 2, 2, 3, 1}; !slices.Equal(got, want) {
+		t.Errorf("CountBits(8) = %v; want %v", got, want)
+	}
 }
 
 func TestSubsetMasks(t *testing.T) {
@@ -44,5 +50,8 @@ func TestSubsetMasks(t *testing.T) {
 	want := [][]int{{}, {1}, {2}, {1, 2}, {3}, {1, 3}, {2, 3}, {1, 2, 3}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("SubsetMasks = %v; want %v", got, want)
+	}
+	if got, want := SubsetMasks(nil), [][]int{{}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("SubsetMasks(nil) = %v; want %v", got, want)
 	}
 }

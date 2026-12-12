@@ -30,4 +30,14 @@ func TestNearestZero(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("NearestZero = %v; want %v", got, want)
 	}
+	got = NearestZero([][]int{{1, 1, 1}, {1, 1, 1}, {1, 1, 0}})
+	want = [][]int{{4, 3, 2}, {3, 2, 1}, {2, 1, 0}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("NearestZero (far cells) = %v; want %v", got, want)
+	}
+	got = NearestZero([][]int{{0, 1, 1, 1, 0}})
+	want = [][]int{{0, 1, 2, 1, 0}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("NearestZero (two sources) = %v; want %v", got, want)
+	}
 }

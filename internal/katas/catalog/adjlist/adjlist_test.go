@@ -44,6 +44,9 @@ func TestValidTree(t *testing.T) {
 		{4, [][2]int{{0, 1}, {2, 3}, {1, 2}}, true},
 		{4, [][2]int{{0, 1}, {1, 0}, {2, 3}}, false},
 		{1, nil, true},
+		{4, [][2]int{{0, 1}, {2, 3}}, false},
+		{4, [][2]int{{0, 1}, {1, 2}, {2, 0}}, false},
+		{2, nil, false},
 	}
 	for _, c := range cases {
 		if got := ValidTree(c.n, c.edges); got != c.want {

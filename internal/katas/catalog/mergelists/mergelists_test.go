@@ -43,6 +43,8 @@ func TestSortList(t *testing.T) {
 		{[]int{-1, 5, 3, 4, 0}, []int{-1, 0, 3, 4, 5}},
 		{[]int{}, []int{}},
 		{[]int{1}, []int{1}},
+		{[]int{2, 1}, []int{1, 2}},
+		{[]int{3, 1, 3, 1}, []int{1, 1, 3, 3}},
 	}
 	for _, c := range cases {
 		if got := values(SortList(build(c.in...))); !slices.Equal(got, c.want) {

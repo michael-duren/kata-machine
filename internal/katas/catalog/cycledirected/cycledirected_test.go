@@ -37,6 +37,9 @@ func TestTopoOrder(t *testing.T) {
 			t.Fatalf("order %v violates %v", order, e)
 		}
 	}
+	if order, ok := TopoOrder(3, [][2]int{{0, 1}, {1, 2}, {2, 1}}); ok {
+		t.Errorf("TopoOrder with cycle = %v, true; want false", order)
+	}
 }
 
 func TestHasCycleUndirected(t *testing.T) {
@@ -49,6 +52,8 @@ func TestHasCycleUndirected(t *testing.T) {
 		{4, [][2]int{{0, 1}, {1, 2}, {1, 3}}, false},
 		{2, [][2]int{{0, 1}, {0, 1}}, true},
 		{5, [][2]int{{0, 1}, {3, 4}, {4, 2}, {2, 3}}, true},
+		{4, [][2]int{{0, 1}, {2, 3}}, false},
+		{3, nil, false},
 	}
 	for _, c := range cases {
 		if got := HasCycleUndirected(c.n, c.edges); got != c.want {

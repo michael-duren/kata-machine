@@ -12,6 +12,11 @@ func TestRob(t *testing.T) {
 		{[]int{2, 1, 1, 2}, 4},
 		{[]int{5}, 5},
 		{nil, 0},
+		{[]int{2, 1}, 2},
+		{[]int{1, 2}, 2},
+		{[]int{2, 3, 2}, 4},
+		{[]int{1, 3, 1, 3, 100}, 103},
+		{[]int{0, 0, 0}, 0},
 	}
 	for _, c := range cases {
 		if got := Rob(c.nums); got != c.want {
@@ -29,6 +34,16 @@ func TestRobCircle(t *testing.T) {
 		{[]int{1, 2, 3, 1}, 4},
 		{[]int{1, 2, 3}, 3},
 		{[]int{7}, 7},
+		{nil, 0},
+		{[]int{2, 3}, 3},
+		{[]int{3, 2}, 3},
+		{[]int{5, 1, 1, 5}, 6},
+		{[]int{2, 1, 1, 2}, 3},
+		{[]int{1, 3, 1, 3, 100}, 103},
+		{[]int{100, 3, 1, 3, 1}, 103},
+		{[]int{200, 3, 140, 20, 10}, 340},
+		{[]int{0, 0, 0}, 0},
+		{[]int{1, 2, 3, 4, 5, 1, 2, 3, 4, 5}, 16},
 	}
 	for _, c := range cases {
 		if got := RobCircle(c.nums); got != c.want {
