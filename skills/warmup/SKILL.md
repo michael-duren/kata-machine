@@ -86,7 +86,7 @@ Requires a Career MCP server with the LeetGrinder and schedule tools named below
      first): that pattern is already in the drill.
    - Skip every section an undone review could use, so the drill never primes a review still to do today. For each
      `reviewPicks` entry with `done: false`: run `kata-machine lookup "<title>"` and skip the section of each template
-     it prints (`kata-machine list` shows templates under their section). If lookup prints nothing, map each of its
+     it prints (`kata-machine list` shows templates under their section). If lookup finds no match (it errors), map each of its
      `topics` through the table above instead, with array, hash-table and string counting as arrays-hashing and
      sorting as intervals here.
 
