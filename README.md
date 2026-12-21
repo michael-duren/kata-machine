@@ -9,7 +9,7 @@ Module `github.com/michael-duren/kata-machine`, Go 1.26.7.
 ## Daily warm-up
 
 Set the NC150 section you are working through, then warm up with a few of its templates (least recently drilled
-first) plus one template for whatever the day's review problem is:
+first) plus one review template (a problem, template or section you want to keep fresh):
 
 ```sh
 go build -o ~/.local/bin/kata-machine ./cmd/cli && go build -o ~/.local/bin/kata-machine-tui ./cmd/tui   # once
@@ -65,9 +65,11 @@ skills folder, so pulling the repo updates it:
 mkdir -p ~/.claude/skills && ln -s "$PWD/skills/warmup" ~/.claude/skills/warmup
 ```
 
-- `warmup`: `/warmup` fills in `focus`, `-t` and `-r` from LeetGrinder, and `/warmup log` records the finished drill
-  in Career (the "Daily warmup" schedule session plus a "Template drills" note). It needs a Career MCP server with the
-  LeetGrinder and schedule tools, and rebuilds `~/.local/bin/kata-machine` from the checkout the symlink points to.
+- `warmup`: `/warmup` fills in `focus` and `-t` from the problems you solve today in LeetGrinder and `-r` from your
+  weakest-recall topic (never a review still to do that day, so the drill does not prime it), and `/warmup log`
+  records the finished drill in Career (the "Daily warmup" schedule session plus a "Template drills" note). It needs a
+  Career MCP server with the LeetGrinder and schedule tools, and rebuilds `~/.local/bin/kata-machine` from the
+  checkout the symlink points to.
 
 The workspace is its own Go module (`module practice`), so `gopls` and `go test` work there on their own.
 

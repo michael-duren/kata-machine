@@ -1,6 +1,6 @@
 ---
 name: warmup
-description: Build today's kata-machine template warm-up from the user's LeetGrinder data in the Career MCP (templates for the NeetCode problems they are about to solve, plus one for today's review), and with "log" record the finished drill in Career. Use for /warmup, /warmup log, "today's warm-up", or "log my warm-up".
+description: Build today's kata-machine template warm-up from the user's LeetGrinder data in the Career MCP (templates for the NeetCode problems they are about to solve, plus one from their weakest-recall topic), and with "log" record the finished drill in Career. Use for /warmup, /warmup log, "today's warm-up", or "log my warm-up".
 ---
 
 # Daily template warm-up
@@ -25,9 +25,11 @@ Requires a Career MCP server with the LeetGrinder and schedule tools named below
 
 ## Steps
 
-1. **Read Career** (both calls in parallel):
+1. **Read Career** (all three calls in parallel):
    - `get_leetgrinder_today`: `reviewPicks` (today's reviews) and `newPicks` (today's new problems, may be empty).
    - `list_leetgrinder_todos` with `fields: "compact"`, `done: false`, `limit: 6`.
+   - `get_leetgrinder_stats` (no arguments): `topics`, weakest `recall` first (a 0-1 fraction; topics with fewer
+     than 3 problems are already grouped under `other`).
 
 2. **Pick the targets: the new problems the user will solve today.** One template per problem, no more: the user
    wants one warm-up per problem they actually do that day.
@@ -56,27 +58,56 @@ Requires a Career MCP server with the LeetGrinder and schedule tools named below
    | Intervals | intervals |
    | Greedy, Bit Manipulation, Math & Geometry | greedy-bits |
 
-4. **Pick the reviews.** Every `reviewPicks` entry with `done: false`, up to `goal.review` (usually 1); skip if none.
-   For each, check `kata-machine lookup "<title>"`. If nothing matches, fall back to a section from its `topics`:
-   dynamic-programming → dp, graph / breadth-first-search / depth-first-search / union-find → graphs,
-   tree / binary-tree → trees, binary-search → binary-search, sliding-window → sliding-window,
-   two-pointers → two-pointers, stack / monotonic-stack → stack, linked-list → linked-list,
-   backtracking → backtracking, trie → tries, interval / sorting → intervals,
-   bit-manipulation / greedy → greedy-bits, hash-table / prefix-sum / array → arrays-hashing.
+4. **Pick the weak spot: one template from the weakest-recall topic.** Not the template for today's review
+   problem: drilling a template right before reviewing a problem built on it inflates the review, and LeetGrinder then
+   schedules the next one too late. Walk `topics` in order (weakest recall first) and take the first one that maps to
+   a section below and passes the skips after the table:
+
+   | LeetCode topic | section |
+   |---|---|
+   | prefix-sum | arrays-hashing |
+   | two-pointers | two-pointers |
+   | sliding-window | sliding-window |
+   | stack, monotonic-stack | stack |
+   | binary-search | binary-search |
+   | linked-list | linked-list |
+   | tree, binary-tree, binary-search-tree | trees |
+   | trie | tries |
+   | backtracking | backtracking |
+   | graph, breadth-first-search, depth-first-search, union-find, topological-sort | graphs |
+   | heap-priority-queue, shortest-path | advanced-graphs |
+   | dynamic-programming | dp |
+   | interval | intervals |
+   | greedy, bit-manipulation | greedy-bits |
+
+   - Any other topic is a generic tag (array, string, hash-table, hash-function, sorting, matrix, math, design,
+     counting, simulation, other, untagged, ...): skip it, it says nothing about which template is weak.
+   - Skip the section of every target's NeetCode pattern (map each one through the step 3 table, not only the
+     first): that pattern is already in the drill.
+   - Skip every section an undone review could use, so the drill never primes a review still to do today. For each
+     `reviewPicks` entry with `done: false`: run `kata-machine lookup "<title>"` and skip the section of each template
+     it prints (`kata-machine list` shows templates under their section). If lookup finds no match (it errors), map each of its
+     `topics` through the table above instead, with array, hash-table and string counting as arrays-hashing and
+     sorting as intervals here.
+
+   Pass the section as `-r <section>`: kata-machine picks its least recently drilled template, so the slot rotates
+   through the section while the topic stays weakest. If no topic qualifies, leave `-r` out and say so in the report.
 
 5. **Build the drill** (replaces the previous practice stubs; that is expected):
 
    ```sh
-   kata-machine warmup -t "<new problem>" -r "<review title or fallback section>"
+   kata-machine warmup -t "<new problem>" [-r <weak-spot section>]
    ```
 
-   One `-t` per target and one `-r` per review; do not pass `-n`. Each gets exactly one template. A target with no
+   One `-t` per target and at most one `-r`, for the weak spot; do not pass `-n`. Each gets exactly one template. A target with no
    template is reported as skipped and the focus section fills its slot. Never pass `--start`: the user starts the
    clock themselves when they sit down. If it fails with "the current drill has unfinished work", stop and tell the
    user which files have edits; never pass `--force` unless they say to replace that work.
 
 6. **Report briefly:**
-   - The targets and the review (title + `neetcodeUrl`), and which template each one maps to. Each warm-up stub holds
+   - The targets (title + `neetcodeUrl`) and which template each one maps to, and the weak spot: its topic, recall
+     (the fraction as a percentage) and the template kata-machine picked for it, or that no weak spot qualified and
+     why (every weak topic was skipped, and which skip removed it). Each warm-up stub holds
      one random variant of its template (the `just <Variant>` line in the output), so name the variant too.
    - The drill list from the command output, and that stubs are in `~/katas/<pkg>/<pkg>.go` with a `GUIDE.md` next
      to each (what the template is for, how to spot it, steps, example, pitfalls; also `kata-machine explain <id>`).
