@@ -28,7 +28,8 @@ Requires a Career MCP server with the LeetGrinder and schedule tools named below
 1. **Read Career** (all three calls in parallel):
    - `get_leetgrinder_today`: `reviewPicks` (today's reviews) and `newPicks` (today's new problems, may be empty).
    - `list_leetgrinder_todos` with `fields: "compact"`, `done: false`, `limit: 6`.
-   - `get_leetgrinder_stats` with `weeks: 4`: `topics`, weakest recall first.
+   - `get_leetgrinder_stats` (no arguments): `topics`, weakest `recall` first (a 0-1 fraction; topics with fewer
+     than 3 problems are already grouped under `other`).
 
 2. **Pick the targets: the new problems the user will solve today.** One template per problem, no more: the user
    wants one warm-up per problem they actually do that day.
@@ -60,7 +61,7 @@ Requires a Career MCP server with the LeetGrinder and schedule tools named below
 4. **Pick the weak spot: one template from the weakest-recall topic.** Not the template for today's review
    problem: drilling a template right before reviewing a problem built on it inflates the review, and LeetGrinder then
    schedules the next one too late. Walk `topics` in order (weakest recall first) and take the first one that maps to
-   a section below and passes both skips:
+   a section below and passes the skips after the table:
 
    | LeetCode topic | section |
    |---|---|
@@ -81,27 +82,32 @@ Requires a Career MCP server with the LeetGrinder and schedule tools named below
 
    - Any other topic is a generic tag (array, string, hash-table, hash-function, sorting, matrix, math, design,
      counting, simulation, other, untagged, ...): skip it, it says nothing about which template is weak.
-   - Skip the section of any target's NeetCode pattern (step 3 table): that pattern is already in the drill.
-   - Skip a section that any `reviewPicks` entry with `done: false` maps to through its `topics` (same table), so the
-     drill never primes a review still to do today.
+   - Skip the section of every target's NeetCode pattern (map each one through the step 3 table, not only the
+     first): that pattern is already in the drill.
+   - Skip every section an undone review could use, so the drill never primes a review still to do today. For each
+     `reviewPicks` entry with `done: false`: run `kata-machine lookup "<title>"` and skip the section of each template
+     it prints (`kata-machine list` shows templates under their section). If lookup prints nothing, map each of its
+     `topics` through the table above instead, with array, hash-table and string counting as arrays-hashing and
+     sorting as intervals here.
 
    Pass the section as `-r <section>`: kata-machine picks its least recently drilled template, so the slot rotates
-   through the section while the topic stays weakest. If no topic qualifies, leave `-r` out.
+   through the section while the topic stays weakest. If no topic qualifies, leave `-r` out and say so in the report.
 
 5. **Build the drill** (replaces the previous practice stubs; that is expected):
 
    ```sh
-   kata-machine warmup -t "<new problem>" -r <weak-spot section>
+   kata-machine warmup -t "<new problem>" [-r <weak-spot section>]
    ```
 
-   One `-t` per target and one `-r` for the weak spot; do not pass `-n`. Each gets exactly one template. A target with no
+   One `-t` per target and at most one `-r`, for the weak spot; do not pass `-n`. Each gets exactly one template. A target with no
    template is reported as skipped and the focus section fills its slot. Never pass `--start`: the user starts the
    clock themselves when they sit down. If it fails with "the current drill has unfinished work", stop and tell the
    user which files have edits; never pass `--force` unless they say to replace that work.
 
 6. **Report briefly:**
    - The targets (title + `neetcodeUrl`) and which template each one maps to, and the weak spot: its topic, recall
-     (as a percentage) and the template kata-machine picked for it. Each warm-up stub holds
+     (the fraction as a percentage) and the template kata-machine picked for it, or that no weak spot qualified and
+     why (every weak topic was skipped, and which skip removed it). Each warm-up stub holds
      one random variant of its template (the `just <Variant>` line in the output), so name the variant too.
    - The drill list from the command output, and that stubs are in `~/katas/<pkg>/<pkg>.go` with a `GUIDE.md` next
      to each (what the template is for, how to spot it, steps, example, pitfalls; also `kata-machine explain <id>`).
